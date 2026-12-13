@@ -1,5 +1,5 @@
 @'
-<div align="center"><img src="banner.png" width="100%" alt="YumeHub Banner">
+<div align="center"><img src="./banner.png" alt="YumeHub Banner" width="100%">
 
 # Y U M E H U B
 
