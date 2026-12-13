@@ -1,0 +1,21 @@
+.dart_tool/
+build/
+.vscode/settings.json
+.flutter-plugins*
+
+# Local configuration and signing material
+.env
+.env.*
+!.env.example
+*.local.json
+*.jks
+*.keystore
+**/key.properties
+**/google-services.json
+supabase/.temp/
+supabase/.branches/
+
+*.iml
+*.apk
+!downloads/YumeHub.apk
+

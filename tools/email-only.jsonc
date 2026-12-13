@@ -1,0 +1,7 @@
+{
+  "project_id": "YumeHub",
+  "auth": {
+    "additional_redirect_urls": ["yumehub://auth/callback"],
+    "email": {"enable_confirmations": true}
+  }
+}

@@ -1,0 +1,25 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "YumeHub Android (Supabase)",
+            "type": "dart",
+            "request": "launch",
+            "program": "lib/main.dart",
+            "toolArgs": ["--dart-define-from-file=yumehub.local.json"]
+        },
+        {
+            "name": "YumeHub on selected device",
+            "type": "dart",
+            "request": "launch",
+            "program": "lib/main.dart"
+        },
+        {
+            "name": "YumeHub in Edge",
+            "type": "dart",
+            "request": "launch",
+            "deviceId": "edge",
+            "program": "lib/main.dart"
+        }
+    ]
+}

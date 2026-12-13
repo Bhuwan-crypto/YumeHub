@@ -1,0 +1,50 @@
+# YumeHub roadmap · 13 December 2026
+
+[Complete specification and acceptance criteria](docs/MASTER_SPEC.md) • [Setup and configuration](README.md)
+
+## Baseline 1.0.0+1
+Flutter / Riverpod with Material UI, HTTP, shared_preferences, cryptography, optional Firebase Core/Auth and Google Sign-In. Existing Android APK reported tested by owner. Discover uses Kitsu (Anime, Manga, Manhwa), Cinemeta (Movies), TVmaze (TV Series and K-Drama), curated Steam picks and Steam search (Games). My List supports manual entries, edits and removal, plan/active/paused/dropped/completed states, quick progress, filters, favorites and ratings. Profile summarizes counts and average score. No database sync. Local demo uses salted PBKDF2 and a persisted session. Firebase options come from build defines. No Git repository or supplied cloud configuration found.
+
+## Implementation order
+1. **Active • Foundation**. Verify backup and baseline, persist docs, correct branding, add Profile and Settings navigation and About, isolate authentication and storage ownership, add opt-in Supabase Auth and private profiles with migration and tests. Require device and two-user backend checks before closing.
+2. **In progress • Tracking**. Add repeat states, season/volume progress, dates, notes, reviews, history, game platform and completion, reliable durations, sort, collections, export and richer profile stats. Add usernames, avatars, banners, privacy controls and deletion. Design explicit import with preview, backup and rollback. Sync offline edits with revisions, tombstones and conflict tests. Never auto-link identities.
+3. **Pending • YumeMusic**. Eighth format, discovery, music favorites, playlists, history, statistics, annual recap, sync, licensed playback and media controls.
+4. **Pending • Everest Journey**. Animated Base Camp to Summit route, server-validated XP ledger, duplicate prevention, rate limits, milestones, challenges and rewards.
+5. **Pending • YumeWatch and YumeRead**. Authorized modular providers, player, reader, subtitles, bookmarks, offline rights and resume sync.
+6. **Pending • YumeAI**. Opt-in context, spoiler controls, multilingual chat, quizzes and recommendations behind a metered server endpoint.
+7. **Pending • Polish**. Tracking dashboard, global search, release calendar and reminders, caching, low data mode, accessibility, security review, performance and Android APK regression tests.
+8. **Pending • Website**. Separate Next.js / TypeScript website with shared backend, community, desktop analytics, sharing, audited role-based administration and download page.
+9. **Pending • Release**. Review rights, terms, privacy, backups, permanent package and signing, Android verification, screenshots and private beta preparation. GitHub Releases and deployment require explicit approval.
+
+## Risks and open decisions
+- No version history. Verified source and APK snapshot YumeHub-before-phase1.zip excludes generated caches and phone data. Keep private. Establish private version control before large changes.
+- Placeholder application ID and debug signing in release configuration. Changing ID separates Android storage. Changing certificate can prevent upgrade. Preserve the installed version and export first.
+- Preferences contain unencrypted title data. Demo is for practice. Whole-list writes and rapid edits require stronger transaction handling before sync. Provider outages, rights, quotas and catalog completeness require review.
+- Missing public links and cloud setup are listed in .env.example. No verified production credentials, server deployment, media license or release policy assumed.
+
+## Phase 1 verification · 13 December 2026
+- Completed in source: corrected tagline, Profile and Settings routes, installed version, developer links, draft policies, optional Supabase Auth with secure storage, confirmation and recovery forms. Existing library keys remain unchanged. Public client configuration verified via Auth settings. Hosted email confirmation enabled, Google disabled. No Google web client ID supplied.
+- The owner applied 202612130001_private_profiles.sql using the signed-in CLI. Hosted anonymous access now returns HTTP 401 / 42501. The profile table used to return PGRST205. Local PGlite tests passed with two simulated signups, an existing account, denied cross-account writes and a successful backfill.
+- The default sender rejected custom templates with entitlement_required. No billing changes. Use built-in email links for project team members and a scoped Android callback. Keep optional numeric templates for future custom SMTP. No live delivery test yet.
+- All 22 Flutter tests passed including mocked PKCE confirmation, recovery, malformed callback rejection, optional codes and responsive tracking. Supabase CLI validated the scoped and full configurations.
+- Production confirmed by the owner’s signed-in CLI output. The private profile table has RLS enabled, both expected policies, anonymous reads denied, correct column update privileges, an active signup trigger and complete profile backfill. The Android redirect yumehub://auth/callback was applied. The final diff reported 0 updates and 9 undeclared remote-only properties left unchanged. No further migration or config push is needed.
+- Remaining Phase 1 checks require a new Android build with --dart-define-from-file=yumehub.local.json. The existing APKs predate link support. Test team email delivery, same-device confirmation and reset links with the app closed and open, old password rejection, session restoration, logout and account isolation. Google authentication still needs provider setup. Preserve the existing package and signing identity. Live sync waits for account testing.
+
+- Supabase-enabled Phase 1 release APK built in an isolated copy with the original debug certificate and package ID. Verified signature, callback and client configuration for three ABIs. Device testing remains pending.
+
+## Current development
+- Phase 1 source and backend foundation implemented. Added a VS Code Supabase launch profile, private username and biography editor with retry, and 24 passing tests. Android Studio 2026.2.3 matches the stable release checked today. Physical device unavailable. Isolated Pixel 7 emulator boot failed. Real email delivery, device persistence and Google provider setup remain release blockers.
+- Phase 2 local tracking work can be tested independently. Keep live sync and existing-library import gated on account validation. No production data migration or provider changes.
+
+### Phase 2 local tracking
+- Implemented repeat states, per-title change history, automatically recorded and manually editable start/completion dates, volume/season, platform/percentage, private notes, reviews, comma-separated collections, filters, score/title sorting and local Android JSON export. Keep the existing library.v1 namespace with optional details fields. Removing an entry also removes its attached history. Older sessions cannot be reconstructed.
+- All 28 tests passed, including offline editing with a failing catalog, quick increment retaining metadata, history, export with a mocked Android channel, compact layouts, account separation and profile error handling. flutter analyze --no-pub lib test was clean. The Android document picker and live profile writes still require device testing.
+- Continue with safe import and export preview, concurrency controls for offline changes, aggregate history, reliable duration metadata and audited per-owner synchronization. Keep legacy data intact and never silently combine accounts. Do not enable playback, music or AI before tracking is stable.
+- Phase 2 preview built with Supabase (56.4 MiB). Signing certificate matched the previous APK. Android callback and all three ABI client configurations verified. SHA-256 D9987960EEE42624DDE5A9964ACC7E06D5EA10D74AB3E8D57CF1AC851338EE50. Debug signing only. No public release.
+
+## Guest and cloud sync checkpoint
+- Guest entry, logout and separate device storage are implemented. Guest access is shared by anyone using the device. Never use guest mode as proof of cloud authentication.
+- Manual sync uses a per-user JSON snapshot and three-way comparisons against a saved checkpoint. Deletions are inferred from the checkpoint. No background sync or automatic linking. Test extended offline use and multi-device edits before release.
+- Local SQL tests passed for profiles and libraries, including anonymous denial, cross-account isolation, owner checks and stale revision updates. Flutter tests covered three login layouts and offline merges. Production sync still needs the second migration, real accounts and device verification. Phase 1 still needs live email signup, recovery and session persistence checks. The default Supabase provider uses email links.
+- Guest build verified with 33 passing Flutter tests, clean analysis, matching signing certificate and a successful Pixel 7 cold start. The tracker was visible on the emulator. Live email recovery and authenticated cross-device sync remain unverified.
+- Update after migration retry. Production REST recognizes both yume_libraries and yume_profiles and rejects anonymous SELECT with 42501. No further deployment is required for those tables.
