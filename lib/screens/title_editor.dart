@@ -11,8 +11,15 @@ class Poster extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallback = ColoredBox(
-      color: panel,
-      child: Image.asset(fox, fit: BoxFit.contain),
+      color: Theme.of(context).colorScheme.surface,
+      child: Center(
+          child: Icon(
+              title.book
+                  ? Icons.menu_book_outlined
+                  : title.game
+                      ? Icons.sports_esports_outlined
+                      : Icons.movie_outlined,
+              color: Theme.of(context).colorScheme.primary)),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(13),

@@ -165,7 +165,8 @@ final catalogProvider = FutureProvider.autoDispose
 });
 
 // Only the selected category and search terms go to the catalog services.
-Future<List<TitleInfo>> lookup(Search search, http.Client client) async {
+Future<List<TitleInfo>> lookup(Search search, http.Client client,
+    {String? genre}) async {
   switch (search.kind) {
     case 'Movies':
       return _movies(search, client);
@@ -180,6 +181,7 @@ Future<List<TitleInfo>> lookup(Search search, http.Client client) async {
     'kitsu.app',
     '/api/edge/${search.kind == 'Anime' ? 'anime' : 'manga'}',
     {
+      if (genre != null) 'filter[categories]': genre.toLowerCase(),
       if (manhwa) 'filter[subtype]': 'manhwa',
       'page[limit]': '18',
       'page[offset]': '${search.page * 18}',

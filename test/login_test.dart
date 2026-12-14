@@ -76,6 +76,16 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> tap(String text) async {
         final target = find.text(text);
+        if (target.evaluate().isEmpty &&
+            find.byType(ListView).evaluate().isNotEmpty) {
+          await tester.scrollUntilVisible(target, 160,
+              scrollable: find
+                  .descendant(
+                      of: find.byType(ListView).last,
+                      matching: find.byType(Scrollable))
+                  .first,
+              maxScrolls: 10);
+        }
         await tester.ensureVisible(target);
         await tester.pumpAndSettle();
         await tester.tap(target);
@@ -88,7 +98,9 @@ void main() {
       expect(find.text('Create account'), findsWidgets);
       await tap('Already registered? Sign in');
       await tap('Continue as guest');
-      await tap('Profile');
+      expect(find.text('Guest'), findsOneWidget);
+      expect(find.text('On this device'), findsOneWidget);
+      await tap('Guest');
       expect(find.text('Guest'), findsOneWidget);
       expect(find.text('Cloud sync'), findsNothing);
       await tester.drag(find.byType(ListView).last, const Offset(0, -720));

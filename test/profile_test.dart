@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class FakeProfiles implements Profiles {
+  @override
+  bool get supportsIdentity => true;
   bool offline = true;
   PrivateProfile? saved;
   @override
@@ -26,6 +28,20 @@ class FakeProfiles implements Profiles {
 }
 
 void main() {
+  test('Identity fields round-trip and invalid avatars use the fallback', () {
+    const original = PrivateProfile('reader', 'hello',
+        displayName: 'Mira', gender: 'Woman', birthday: '2001-01-01');
+    final data = {
+      ...original.toMap(),
+      ...original.identity,
+      'avatar_jpeg': 'invalid'
+    };
+    final saved = PrivateProfile.fromMap(data);
+    expect(saved.label, 'Mira');
+    expect(saved.identity, original.identity);
+    expect(saved.photo, isNull);
+    expect(const PrivateProfile('reader', '').label, 'reader');
+  });
   test('Profile writes are restricted to editable fields', () {
     expect(const PrivateProfile(' Name_1 ', ' intro ').toMap(),
         {'username': 'name_1', 'biography': 'intro'});
@@ -46,7 +62,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('reader'), findsOneWidget);
     for (final value in ['taken', 'new_name']) {
-      await t.enterText(find.byType(TextFormField).first, value);
+      await t.enterText(find.byType(TextFormField).at(1), value);
       await t.ensureVisible(find.text('Save profile'));
       await t.pumpAndSettle();
       await t.tap(find.text('Save profile'));

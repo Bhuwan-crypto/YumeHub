@@ -34,6 +34,7 @@ class ProofVault extends GotrueAsyncStorage {
 }
 
 class CloudAuth {
+  String? signupId;
   static const useCodes = bool.fromEnvironment('SUPABASE_EMAIL_CODES');
   static const callback = 'yumehub://auth/callback';
   static const String? redirect = useCodes ? null : callback;
@@ -119,6 +120,7 @@ class CloudAuth {
         ? await auth.signUp(
             email: email, password: password, emailRedirectTo: redirect)
         : await auth.signInWithPassword(email: email, password: password);
+    signupId = signup ? response.user?.id : null;
     return response.session?.user.email;
   }
 

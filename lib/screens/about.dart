@@ -1,9 +1,9 @@
+import 'themes.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../main.dart';
-import '../services/auth.dart';
+import 'identity_fields.dart';
 
 Uri? publicDestination(String value) {
   final uri = Uri.tryParse(value);
@@ -26,43 +26,116 @@ class AboutTile extends StatelessWidget {
       );
 }
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final bool guest;
-  const SettingsScreen({super.key, this.guest = false});
+  final bool Function()? canExport;
+  final ({String name, String handle, String? photo}) Function()? identity;
+  final Future<void> Function()? edit, sync, readList, writeList;
+  const SettingsScreen(
+      {super.key,
+      this.guest = false,
+      this.identity,
+      this.edit,
+      this.sync,
+      this.readList,
+      this.canExport,
+      this.writeList});
   @override
-  Widget build(BuildContext context) => Scaffold(
+  State<SettingsScreen> createState() => _SettingsState();
+}
+
+Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.only(top: 16, bottom: 10),
+    child: Text(title,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)));
+
+class _SettingsState extends State<SettingsScreen> {
+  Future<void> runAction(Future<void> Function() fn) async {
+    await fn();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> edit() async {
+    await widget.edit?.call();
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = widget.identity?.call();
+    const arrow = Icon(Icons.chevron_right);
+    return Scaffold(
         appBar: AppBar(title: const Text('Settings')),
         body: SafeArea(
             child: Center(
                 child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
-          child: ListView(padding: const EdgeInsets.all(16), children: [
-            ListTile(
-                leading: const Icon(Icons.account_circle_outlined),
-                title: const Text('Account'),
-                subtitle: Text(guest
-                    ? 'Guest'
-                    : AuthStore.isDemo
-                        ? 'Local demo'
-                        : AuthStore.useSupabase
-                            ? 'Supabase'
-                            : 'Firebase')),
-            ListTile(
-                leading: const Icon(Icons.phone_android),
-                title: const Text('Library storage'),
-                subtitle: Text(!guest && AuthStore.useSupabase
-                    ? 'Device storage with manual cloud sync in Profile.'
-                    : 'On this device only. Changing accounts switches libraries.')),
-            const Divider(),
-            const AboutTile(),
-            ListTile(
-                leading: const Icon(Icons.description_outlined),
-                title: const Text('Open-source licenses'),
-                onTap: () => showLicensePage(
-                    context: context, applicationName: 'YumeHub')),
-          ]),
-        ))),
-      );
+                    constraints: const BoxConstraints(maxWidth: 600),
+                    child:
+                        ListView(padding: const EdgeInsets.all(14), children: [
+                      _heading('Account'),
+                      Card(
+                          child: ListTile(
+                              leading: ProfileAvatar(user?.photo),
+                              title: Text(
+                                  user?.name ??
+                                      (widget.guest ? 'Guest' : 'My profile'),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 18)),
+                              subtitle: Text(user?.handle ?? 'On this device'),
+                              onTap: widget.edit == null ? null : edit,
+                              trailing: widget.edit == null ? null : arrow)),
+                      Card(
+                          child: Column(children: [
+                        ListTile(
+                            leading: const Icon(Icons.cloud_outlined),
+                            title: const Text('Cloud sync'),
+                            subtitle: Text(widget.sync == null
+                                ? 'On this device only'
+                                : 'Review and sync changes'),
+                            onTap: widget.sync == null
+                                ? null
+                                : () => runAction(widget.sync!),
+                            trailing: widget.sync == null ? null : arrow)
+                      ])),
+                      _heading('Appearance'),
+                      Card(
+                          child: ListTile(
+                              leading: const Icon(Icons.palette_outlined),
+                              title: const Text('Themes'),
+                              trailing: ValueListenableBuilder<StationTheme>(
+                                  valueListenable: themeChoice,
+                                  builder: (_, t, __) => Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [ThemeDots(t), arrow])),
+                              onTap: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                      builder: (_) => const ThemeChooser())))),
+                      if (widget.readList != null) ...[
+                        _heading('Library'),
+                        Card(
+                            child: Column(children: [
+                          ListTile(
+                              leading: const Icon(Icons.upload_file_outlined),
+                              title: const Text('Import library'),
+                              subtitle: const Text(
+                                  'Choose XML or JSON · Review before importing'),
+                              onTap: () => runAction(widget.readList!),
+                              trailing: arrow),
+                          ListTile(
+                              leading: const Icon(Icons.download_outlined),
+                              title: const Text('Export library'),
+                              onTap: widget.canExport?.call() == false
+                                  ? null
+                                  : widget.writeList,
+                              trailing: arrow)
+                        ]))
+                      ],
+                      _heading('About Developer'),
+                      const Card(child: AboutTile())
+                    ])))));
+  }
 }
 
 class AboutScreen extends StatefulWidget {
@@ -73,7 +146,6 @@ class AboutScreen extends StatefulWidget {
 
 class _AboutState extends State<AboutScreen> {
   late final info = PackageInfo.fromPlatform();
-  static const accent = Color(0xffcbb9ff);
 
   Widget link(IconData icon, String label, String value) {
     if (value.isEmpty &&
@@ -113,108 +185,98 @@ class _AboutState extends State<AboutScreen> {
     );
   }
 
+  Widget contact(IconData icon, String label, String value) => Expanded(
+      child: OutlinedButton.icon(
+          onPressed: () async {
+            final uri = publicDestination(value);
+            try {
+              if (uri != null &&
+                  await launchUrl(uri, mode: LaunchMode.externalApplication))
+                return;
+            } catch (_) {}
+            if (mounted)
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Could not open this link.')));
+          },
+          icon: Icon(icon),
+          label: Text(label)));
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('About Developer')),
-        body: SafeArea(
-            child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      appBar: AppBar(title: const Text('About Developer')),
+      body: SafeArea(
           child: Center(
               child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Column(children: [
-              const Brand(),
-              const SizedBox(height: 8),
-              FutureBuilder<PackageInfo>(
-                  future: info,
-                  builder: (_, result) {
-                    final data = result.data;
-                    return Text(
-                        data == null
-                            ? (result.hasError
-                                ? 'Version unavailable'
-                                : 'Loading version…')
-                            : 'Version ${data.version} (${data.buildNumber})',
-                        style: const TextStyle(color: accent));
-                  }),
-              const Divider(height: 40),
-              const Text('CREATED & DEVELOPED BY',
-                  textAlign: TextAlign.center,
-                  style:
-                      TextStyle(color: cyan, letterSpacing: 1.5, fontSize: 12)),
-              const SizedBox(height: 6),
-              const Text('Bhuwan Bhatt',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 23)),
-              const Text('Founder & Developer',
-                  style: TextStyle(color: accent)),
-              const SizedBox(height: 20),
-              Card(
-                  color: panel,
-                  child: Column(children: [
-                    link(
-                        Icons.mail_outline,
-                        'Contact developer',
-                        const String.fromEnvironment('CONTACT_URI',
-                            defaultValue: 'mailto:apexbhuwan@gmail.com')),
-                    link(
-                        Icons.code,
-                        'GitHub',
-                        const String.fromEnvironment('GITHUB_URL',
-                            defaultValue: 'https://github.com/Bhuwan-crypto')),
-                    link(
-                        Icons.chat_bubble_outline,
-                        'Send feedback',
-                        const String.fromEnvironment('FEEDBACK_URI',
-                            defaultValue:
-                                'mailto:apexbhuwan@gmail.com?subject=YumeHub%20feedback')),
-                    link(
-                        Icons.bug_report_outlined,
-                        'Report a bug',
-                        const String.fromEnvironment('BUG_URI',
-                            defaultValue:
-                                'mailto:apexbhuwan@gmail.com?subject=YumeHub%20bug%20report')),
-                  ])),
-              Card(
-                  color: panel,
-                  child: Column(children: [
-                    const ExpansionTile(
-                        leading: Icon(Icons.auto_awesome_outlined),
-                        title: Text("What's new"),
-                        children: [
-                          ListTile(
-                              title: Text(
-                                  'Find account and storage information in Settings. Open About from Profile or Settings to check your installed version and licenses.')),
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+                      children: [
+                        Stack(alignment: Alignment.bottomCenter, children: [
+                          Padding(
+                              padding: const EdgeInsets.only(bottom: 38),
+                              child: AspectRatio(
+                                  aspectRatio: 2.15,
+                                  child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(18),
+                                      child: const Scenery()))),
+                          Image.asset("assets/images/kitsune.png", width: 94)
                         ]),
-                    const ExpansionTile(
-                        leading: Icon(Icons.history),
-                        title: Text('Changelog'),
-                        children: [
-                          ListTile(
-                              title: Text('Development build'),
-                              subtitle: Text(
-                                  'Updated branding, About and Settings. Optional Supabase sign-in.')),
-                          ListTile(
-                              title: Text('1.0.0+1'),
-                              subtitle: Text(
-                                  'Discovery and on-device tracking across seven formats, favorites, ratings and profile statistics.')),
+                        const Text('Bhuwan',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontWeight: FontWeight.w800, fontSize: 26)),
+                        const Text('Creator of YumeHub',
+                            textAlign: TextAlign.center),
+                        const Padding(
+                            padding: EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 18),
+                            child: Text(
+                                'I built YumeHub to keep my favourite stories in one place.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 16))),
+                        Row(children: [
+                          contact(
+                              Icons.code,
+                              'GitHub',
+                              const String.fromEnvironment('GITHUB_URL',
+                                  defaultValue:
+                                      'https://github.com/Bhuwan-crypto')),
+                          const SizedBox(width: 10),
+                          contact(
+                              Icons.mail_outline,
+                              'Email',
+                              const String.fromEnvironment('CONTACT_URI',
+                                  defaultValue: 'mailto:apexbhuwan@gmail.com'))
                         ]),
-                    link(Icons.privacy_tip_outlined, 'Privacy policy',
-                        const String.fromEnvironment('PRIVACY_URL')),
-                    link(Icons.gavel, 'Terms of service',
-                        const String.fromEnvironment('TERMS_URL')),
-                    ListTile(
-                        leading: const Icon(Icons.description_outlined),
-                        title: const Text('Open-source licenses'),
-                        onTap: () => showLicensePage(
-                            context: context, applicationName: 'YumeHub')),
-                  ])),
-              const SizedBox(height: 28),
-              const Text('© 2026 YumeHub'),
-              const Text('All tracking in one place',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
-            ]),
-          )),
-        )),
-      );
+                        const SizedBox(height: 12),
+                        Card(
+                            child: Column(children: [
+                          link(
+                              Icons.chat_bubble_outline,
+                              'Send feedback',
+                              const String.fromEnvironment('FEEDBACK_URI',
+                                  defaultValue:
+                                      'mailto:apexbhuwan@gmail.com?subject=YumeHub%20feedback')),
+                          link(
+                              Icons.bug_report_outlined,
+                              'Report a bug',
+                              const String.fromEnvironment('BUG_URI',
+                                  defaultValue:
+                                      'mailto:apexbhuwan@gmail.com?subject=YumeHub%20bug%20report')),
+                          link(Icons.privacy_tip_outlined, 'Privacy policy',
+                              const String.fromEnvironment('PRIVACY_URL')),
+                          link(Icons.gavel, 'Terms of service',
+                              const String.fromEnvironment('TERMS_URL')),
+                        ])),
+                        const SizedBox(height: 16),
+                        FutureBuilder<PackageInfo>(
+                            future: info,
+                            builder: (_, r) => Text(
+                                'Bhuwan Bhatt · Founder & Developer${r.hasData ? " · v${r.data!.version}" : ""}',
+                                textAlign: TextAlign.center)),
+                        Text('All tracking in one place',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontWeight: FontWeight.bold))
+                      ])))));
 }

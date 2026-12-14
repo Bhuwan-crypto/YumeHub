@@ -48,3 +48,45 @@ Flutter / Riverpod with Material UI, HTTP, shared_preferences, cryptography, opt
 - Local SQL tests passed for profiles and libraries, including anonymous denial, cross-account isolation, owner checks and stale revision updates. Flutter tests covered three login layouts and offline merges. Production sync still needs the second migration, real accounts and device verification. Phase 1 still needs live email signup, recovery and session persistence checks. The default Supabase provider uses email links.
 - Guest build verified with 33 passing Flutter tests, clean analysis, matching signing certificate and a successful Pixel 7 cold start. The tracker was visible on the emulator. Live email recovery and authenticated cross-device sync remain unverified.
 - Update after migration retry. Production REST recognizes both yume_libraries and yume_profiles and rejects anonymous SELECT with 42501. No further deployment is required for those tables.
+
+## Phase 2 • Profile identity
+The Android identity fields require supabase/migrations/202612140001_profile_identity.sql. Apply only after reviewing the pending migrations for the intended project. Existing schema reads and username/bio edits remain usable without the migration. New fields stay in the encrypted device draft until confirmed. Live migration, photo picker device QA and authenticated multi-device library sync still need verification. Library sync remains manual.
+
+The native picker compiled against the Android and Flutter libraries. The disposable database passed profile, identity and library isolation tests with two accounts.
+
+## Midnight Express • Android interface
+- Home focuses on the active library, weekly tracking history and suggestions by preferred format. Explore provides combined search, individual formats and anime genre shortcuts. My List includes progress sorting and filters. The profile uses the night station illustration, statistics ticket and favorites.
+- Library data stays in library.v1. Pin selection is stored separately per account on this device. Manual sync still requires review. The activity summary covers history for saved entries.
+- Owner requested manual testing. No automated suite run for this interface. Check compact screens, library progress and sync on the emulator. Navigation labels and layout expectations in existing tests need review before release.
+
+## Home • Watching List
+- Home now presents Watching and Rewatching entries in a horizontal poster shelf. Tap a poster to edit, use + to advance progress, or open See all for the filtered library. Shortened the Home banner and recommendation art.
+- Owner will test the screen manually. Check an empty list, four or more shows, final episode completion and titles with unknown totals. No automated tests run for this change.
+
+## Yume Station • Initial navigation
+- Home has Watch, Read, Music and AI shortcuts. Watch and Read browse official links in browser tabs with an external app fallback. Content, pricing and availability depend on provider and region. Opening a link never marks an episode or chapter complete.
+- Music, AI and the Everest Journey card on Profile are preview routes. No audio playback, AI calls or XP changes yet.
+- Owner will test manually. Review regional availability, return navigation and provider error handling before release. Native playback and reading remain future work.
+
+## Episode alerts
+- Home bell and per-account device inbox. History remains under My List and Profile. The bell offers a manual refresh and an opt-in Android background job with a three-hour interval. Android can defer checks. Allow notifications for system alerts.
+- Catalog anime use AniList airing schedules matched by normalized name and available start year. TV and K-drama use TVmaze IDs. Missing schedules or title variations may cause missed matches. Manually entered titles have no verified provider ID. No server push.
+- Track new airings only after following, with seven days of catch-up. Owner requested manual QA. Real episode delivery, offline recovery, account switching and permission settings still need device testing.
+
+## Profile customization and XML import
+- Android Profile offers gallery selection with a preview, local per-owner banner storage and reset. The Settings row remains below the profile actions. Themes are device-wide and persist across restarts. Yume Station uses a custom fox mark for YumeAI.
+- Import XML list accepts uncompressed UTF-8 MyAnimeList anime and manga exports up to 8 MB and 10,000 entries. Review counts and titles before adding. Duplicate IDs or matching names in the same format are skipped. Only the current device library is updated unless the user separately chooses Cloud sync. Imported entries do not have catalog artwork or release alert mappings.
+- Owner will test gallery cancellation, theme changes and XML merge on Android. No automated tests run for this update.
+
+## Profile • XML and JSON library transfer
+- Import library opens Android's file picker for YumeHub XML or JSON v2 and earlier supported MyAnimeList XML. Review new titles, unsupported rows and duplicates before confirming. Existing progress stays intact. Cloud upload is separate.
+- Export library offers XML and JSON backups with title metadata, collections, favorites, private notes and history. YumeHub XML uses its own nested schema and is not a MyAnimeList upload file. UTF-8 file limit 8 MiB and 10,000 entries.
+- Manual verification left to the owner. Try both formats on the emulator, including cancellation and duplicate detection.
+
+## Scenery · 14 December 2026
+Six railway themes, transparent fox artwork, airing titles and detail pages, five profile favourites, character search, banner editing and revised Settings and About. Character selections and pins are device-local per account. Home uses current Kitsu titles and US TVmaze listings. Character search uses Jikan.
+Flutter analysis of lib and test passed. Android release Flutter assets and all three ABIs were packaged with the previous unchanged Android host. Installed and launched on Pixel 7. Owner to check layouts, theme switching, live catalogs and profile interactions.
+
+## Classic · 14 December 2026
+Restored the original Home, Explore, Watching List and railway Profile. Home retains Airing & ongoing and its detail pages. Settings keeps the theme previews, library tools, sync and About Developer. Tap the account row to edit a private profile. The banner control is back on Profile.
+Flutter analysis passed. Owner to review the updated navigation on Pixel 7.

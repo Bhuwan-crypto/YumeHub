@@ -1,19 +1,40 @@
+import 'themes.dart';
+import 'station_media.dart' show WatchTracking, closeStationMusic;
+import 'spotlight.dart';
+import '../services/ongoing.dart';
+import 'dart:convert' show utf8;
+
+import 'profile_tools.dart';
+import '../services/xml_import.dart';
+import 'episode_alerts.dart';
+import 'yume_station.dart' show YumeStation, EverestCard;
+import 'watching_shelf.dart';
+import 'railway.dart';
+import '../services/rail_catalog.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import 'about.dart';
+
 import 'package:flutter/foundation.dart'
     show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart' show MethodChannel;
+
 import 'profile_editor.dart';
+import 'identity_fields.dart';
 import '../services/profile.dart';
 import '../services/auth.dart';
+
 import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
+
 import '../services/catalog.dart';
 import 'title_editor.dart';
 import '../services/library_sync.dart';
 import 'sync_screen.dart';
+import 'library_activity.dart';
 
 const muted = Color(0xffb5b1cb);
 const heading = TextStyle(
@@ -36,13 +57,52 @@ class _TrackerState extends ConsumerState<Tracker> {
   late final shelf = Shelf(
     guest ? 'guest.local' : ref.read(authProvider).owner(widget.email),
   );
+  late final EpisodeAlerts alerts;
   List<Entry> entries = [];
   Profiles? profiles;
   PrivateProfile? profileData;
+  String get displayLabel => guest
+      ? 'Guest'
+      : profileData?.label ??
+          (profiles == null ? widget.email.split('@').first : 'My profile');
+  String get handle => guest
+      ? 'On this device'
+      : profileData?.username.isNotEmpty == true
+          ? '@${profileData!.username}'
+          : 'View profile';
+
+  final bannerKey = GlobalKey<BannerPictureState>();
+
+  Future<void> openProfileMenu() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (profiles != null)
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: const Text('Edit profile'),
+              onTap: () => Navigator.pop(context, 'profile'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.panorama_outlined),
+            title: const Text('Change banner'),
+            onTap: () => Navigator.pop(context, 'banner'),
+          ),
+        ]),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'profile') await editProfile();
+    if (action == 'banner') await bannerKey.currentState?.choose();
+  }
 
   Future<void> editProfile() async {
     final updated = await Navigator.push<PrivateProfile>(
-        context, MaterialPageRoute(builder: (_) => ProfileEditor(profiles!)));
+      context,
+      MaterialPageRoute(builder: (_) => ProfileEditor(profiles!)),
+    );
     if (mounted && updated != null) setState(() => profileData = updated);
   }
 
@@ -50,6 +110,23 @@ class _TrackerState extends ConsumerState<Tracker> {
     try {
       final value = await profiles!.read();
       if (mounted && profileData == null) setState(() => profileData = value);
+      if (value.empty &&
+          profiles!.supportsIdentity &&
+          await profiles!.draft() != null &&
+          mounted &&
+          profileData == value) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Review your signup profile before saving it.'),
+            action: SnackBarAction(
+              label: 'Review',
+              onPressed: () {
+                if (mounted) editProfile();
+              },
+            ),
+          ),
+        );
+      }
     } catch (_) {
       // A missing network connection must not block the local library.
     }
@@ -58,11 +135,14 @@ class _TrackerState extends ConsumerState<Tracker> {
   Future<void> syncLibrary() async {
     if (!ready || writing) return;
     final result = await Navigator.push<List<Entry>>(
-        context,
-        MaterialPageRoute(
-            builder: (_) => SyncScreen(
-                LibrarySync(shelf, Supabase.instance.client), entries)));
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            SyncScreen(LibrarySync(shelf, Supabase.instance.client), entries),
+      ),
+    );
     if (!mounted || result == null) return;
+    alerts.sync(result);
     setState(() {
       entries = result;
       group = null;
@@ -70,14 +150,94 @@ class _TrackerState extends ConsumerState<Tracker> {
     toast('Library synced');
   }
 
+  bool importing = false;
+  Future<void> importList() async {
+    if (writing || importing || !ready) return;
+    final owner = shelf.owner;
+    setState(() => importing = true);
+    try {
+      final payload = await const MethodChannel('yumehub/library')
+          .invokeMethod<String>('importList');
+      if (payload == null || !mounted || owner != shelf.owner) return;
+      final before = entries;
+      final plan = LibraryImport(payload, before);
+      final ok = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => ImportPreview(plan, displayLabel)),
+      );
+      if (!mounted || ok != true || plan.additions.isEmpty) return;
+      if (writing || before != entries || owner != shelf.owner) {
+        toast('Library changed. Please review the file again.');
+        return;
+      }
+      writing = true;
+      try {
+        final updated = [...entries, ...plan.additions];
+        await shelf.write(updated);
+        if (!mounted) return;
+        alerts.sync(updated);
+        setState(() => entries = updated);
+        goList('All');
+        toast('Added ${plan.additions.length} titles');
+      } finally {
+        writing = false;
+      }
+    } catch (_) {
+      if (mounted) toast('Choose a valid YumeHub JSON or XML list up to 8 MB.');
+    } finally {
+      if (mounted) setState(() => importing = false);
+    }
+  }
+
   bool exporting = false;
   Future<void> exportLibrary() async {
     if (exporting) return;
     setState(() => exporting = true);
     try {
+      final format = await showModalBottomSheet<String>(
+        context: context,
+        builder: (context) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text('Export library', style: heading),
+                subtitle: Text(
+                  'Both formats include private notes and history. Choose a secure location.',
+                ),
+              ),
+              for (final value in ['JSON', 'XML'])
+                ListTile(
+                  leading: Icon(
+                    value == 'JSON' ? Icons.data_object : Icons.code,
+                  ),
+                  title: Text(value),
+                  subtitle: Text('YumeHub-library.${value.toLowerCase()}'),
+                  onTap: () => Navigator.pop(context, value),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || format == null) return;
+      final xml = format == 'XML';
+      final payload = xml ? libraryXmlExport(entries) : libraryExport(entries);
+      if (entries.length > 10000 ||
+          utf8.encode(payload).length > 8 * 1024 * 1024) {
+        toast(
+          'This backup exceeds the import limit of 8 MB or 10,000 entries.',
+        );
+        return;
+      }
       final saved = await const MethodChannel('yumehub/library')
-          .invokeMethod<bool>('export', libraryExport(entries));
+          .invokeMethod<bool>(xml ? 'exportXml' : 'export', payload);
       if (mounted && saved == true) toast('Library exported');
+    } on FormatException {
+      if (mounted) toast('Some text cannot be exported to XML. Choose JSON.');
     } catch (_) {
       if (mounted) toast('Export failed. Choose another location and retry.');
     } finally {
@@ -90,12 +250,13 @@ class _TrackerState extends ConsumerState<Tracker> {
   String sort = 'Recent';
   String? group;
   String category = 'All formats', filter = 'All', localQuery = '';
-  Search search = (kind: 'Anime', query: '', page: 0);
+  Search search = (kind: 'All', query: '', page: 0);
   final query = TextEditingController();
   final scroll = ScrollController();
   @override
   void initState() {
     super.initState();
+    alerts = EpisodeAlerts(shelf.owner);
     load();
     if (!guest && AuthStore.useSupabase) {
       profiles = Profiles(Supabase.instance.client);
@@ -105,6 +266,11 @@ class _TrackerState extends ConsumerState<Tracker> {
 
   @override
   void dispose() {
+    closeStationMusic(shelf.owner);
+    alerts.call('stop');
+    alerts.dispose();
+    listScroll.dispose();
+    listQuery.dispose();
     query.dispose();
     scroll.dispose();
     super.dispose();
@@ -113,9 +279,14 @@ class _TrackerState extends ConsumerState<Tracker> {
   Future<void> load() async {
     try {
       final data = await shelf.read();
+      final stored = (await SharedPreferences.getInstance()).getStringList(
+        pinKey,
+      );
+      if (mounted) alerts.sync(data);
       if (mounted)
         setState(() {
           entries = data;
+          pins = stored ?? [];
           ready = true;
           failed = false;
         });
@@ -150,6 +321,7 @@ class _TrackerState extends ConsumerState<Tracker> {
     try {
       await shelf.write(updated);
       if (mounted) {
+        alerts.sync(updated);
         setState(() {
           entries = updated;
           if (!entries.any((e) => e.details.collections.contains(group)))
@@ -176,11 +348,15 @@ class _TrackerState extends ConsumerState<Tracker> {
       context: context,
       useSafeArea: true,
       isScrollControlled: true,
-      backgroundColor: panel,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       builder: (_) => TitleEditor(
         title: t == null ? null : saved(t)?.title ?? t,
         existing: t == null ? null : saved(t),
-        kind: tab == 1 && category != 'All formats' ? category : search.kind,
+        kind: tab == 2 && category != 'All formats'
+            ? category
+            : search.kind == 'All'
+                ? 'Anime'
+                : search.kind,
       ),
     );
     if (result != null && mounted)
@@ -204,27 +380,44 @@ class _TrackerState extends ConsumerState<Tracker> {
     return Scaffold(
       bottomNavigationBar: NavigationBar(
         height: 70,
-        backgroundColor: panel,
-        indicatorColor: purple,
+        backgroundColor: Theme.of(context).colorScheme.surface,
+        indicatorColor: Colors.transparent,
         selectedIndex: tab,
         onDestinationSelected: (i) {
           FocusScope.of(context).unfocus();
           setState(() => tab = i);
         },
-        destinations: const [
+        destinations: [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(
+              Icons.home,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            label: 'Home',
+          ),
           NavigationDestination(
             icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore),
-            label: 'Discover',
+            selectedIcon: Icon(
+              Icons.explore,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            label: 'Explore',
           ),
           NavigationDestination(
             icon: Icon(Icons.bookmarks_outlined),
-            selectedIcon: Icon(Icons.bookmarks),
+            selectedIcon: Icon(
+              Icons.bookmarks,
+              color: Theme.of(context).colorScheme.primary,
+            ),
             label: 'My List',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
+            selectedIcon: Icon(
+              Icons.person,
+              color: Theme.of(context).colorScheme.primary,
+            ),
             label: 'Profile',
           ),
         ],
@@ -244,7 +437,12 @@ class _TrackerState extends ConsumerState<Tracker> {
                   )
                 : IndexedStack(
                     index: tab,
-                    children: [discover(), library(), profile()],
+                    children: [
+                      home(),
+                      if (tab == 1) discover() else const SizedBox.shrink(),
+                      library(),
+                      profile(),
+                    ],
                   ),
           ),
         ),
@@ -252,170 +450,675 @@ class _TrackerState extends ConsumerState<Tracker> {
     );
   }
 
-  Widget discover() {
-    final data = ref.watch(catalogProvider(search));
-    final games = search.kind == 'Games';
-    final current = entries.where((e) => e.inProgress).firstOrNull;
-    return CustomScrollView(
-      controller: scroll,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    ClipOval(child: Image.asset(fox, width: 40)),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Text.rich(
-                        TextSpan(
-                          text: 'Yume',
+  final listQuery = TextEditingController();
+  final listScroll = ScrollController();
+  String? genre;
+  bool showFilters = false;
+  void goList(String choice) {
+    listQuery.clear();
+    setState(() {
+      tab = 2;
+      category = 'All formats';
+      group = null;
+      filter = choice;
+      localQuery = '';
+      showFilters = false;
+    });
+    if (listScroll.hasClients) listScroll.jumpTo(0);
+  }
+
+  Widget field(
+    TextEditingController controller,
+    String hint,
+    VoidCallback submit, {
+    bool live = false,
+  }) =>
+      TextField(
+        controller: controller,
+        textInputAction: TextInputAction.search,
+        onSubmitted: (_) => submit(),
+        onChanged: (_) {
+          if (live) {
+            submit();
+          } else {
+            setState(() {});
+          }
+        },
+        decoration: InputDecoration(
+          hintText: hint,
+          prefixIcon: const Icon(Icons.search),
+          isDense: true,
+          filled: true,
+          fillColor: Theme.of(context).colorScheme.surface,
+          border: OutlineInputBorder(
+            borderSide: BorderSide.none,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          suffixIcon: controller.text.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    controller.clear();
+                    submit();
+                  },
+                ),
+        ),
+      );
+  Widget tabs(List<String> names, String active, ValueChanged<String> select) =>
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final n in names)
+              InkWell(
+                onTap: () => select(n),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 17,
+                    vertical: 13,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: n == active
+                            ? Theme.of(context).colorScheme.primary
+                            : const Color(0xff33313b),
+                        width: n == active ? 3 : 1,
+                      ),
+                    ),
+                  ),
+                  child: Text(
+                    n,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: n == active
+                          ? Theme.of(context).colorScheme.primary
+                          : soft,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+  String progress(Entry e) {
+    final t = e.title;
+    if (t.game || t.film) return t.progressText(e.progress);
+    return '${e.progress} / ${t.total ?? "?"} ${t.book ? "chapters" : "episodes"}';
+  }
+
+  Widget rowFor(Entry e) {
+    final t = e.title;
+    final done = e.status == 'Completed';
+    final canAdd = !done && e.progress < (t.total ?? 999999);
+    return InkWell(
+      onTap: () => t.id.startsWith("custom:") || t.id.startsWith("local:")
+          ? edit(t)
+          : showTitle(t),
+      onLongPress: () => save(
+        Entry(
+          t,
+          e.status,
+          e.progress,
+          e.score,
+          !e.favorite,
+          details: e.details,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        child: Row(
+          children: [
+            SizedBox(width: 76, height: 85, child: Poster(t)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          t.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (e.favorite)
+                        const Icon(
+                          Icons.favorite,
+                          color: Color(0xffff90ad),
+                          size: 15,
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${t.kind} · ${done ? "Completed" : progress(e)}',
+                    style: const TextStyle(color: soft, fontSize: 13),
+                  ),
+                  ...[
+                    if (!e.inProgress && !done ||
+                        e.status == t.repeat ||
+                        e.score > 0 ||
+                        e.details.section != null ||
+                        e.details.percent != null)
+                      Text(
+                        [
+                          if (!e.inProgress && !done || e.status == t.repeat)
+                            e.status,
+                          if (e.details.section != null)
+                            '${t.sectionLabel} ${e.details.section}',
+                          if (e.details.percent != null)
+                            '${e.details.percent}%',
+                          if (e.score > 0) '★ ${e.score}',
+                        ].join(' · '),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    if (e.details.collections.isNotEmpty ||
+                        e.details.platform.isNotEmpty)
+                      Text(
+                        [
+                          if (e.details.platform.isNotEmpty) e.details.platform,
+                          ...e.details.collections,
+                        ].join(' · '),
+                        style: const TextStyle(color: soft, fontSize: 12),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    if (e.progressFraction >= 0) ...[
+                      const SizedBox(height: 9),
+                      meter(e.progressFraction),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            if (canAdd)
+              IconButton(
+                tooltip: t.game
+                    ? 'Add one hour'
+                    : t.film
+                        ? 'Mark watched'
+                        : 'Add one',
+                onPressed: () => save(e.next()),
+                icon: const Icon(Icons.add, color: Colors.white),
+              )
+            else
+              SizedBox(
+                width: 48,
+                child: Icon(
+                  done ? Icons.check : Icons.edit_outlined,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget meter(double value) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: LinearProgressIndicator(
+          value: value,
+          color: Theme.of(context).colorScheme.primary,
+          backgroundColor: const Color(0xff433d52),
+          minHeight: 5,
+        ),
+      );
+  Widget posters(List<TitleInfo> items, {bool names = true}) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (int i = 0; i < 3; i++)
+            Expanded(
+              child: i >= items.length
+                  ? const SizedBox()
+                  : Padding(
+                      padding: EdgeInsets.only(
+                        left: i == 0 ? 0 : 5,
+                        right: i == 2 ? 0 : 5,
+                      ),
+                      child: InkWell(
+                        onTap: () => showTitle(items[i]),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            TextSpan(
-                              text: 'Hub',
-                              style: TextStyle(color: Color(0xffb89aff)),
+                            AspectRatio(
+                              aspectRatio: names ? .8 : 1.44,
+                              child: Poster(items[i]),
                             ),
+                            if (names) ...[
+                              const SizedBox(height: 5),
+                              Text(
+                                items[i].name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
                           ],
                         ),
-                        style: heading,
                       ),
                     ),
-                    IconButton.filledTonal(
-                      tooltip: 'Add manually',
-                      onPressed: () => edit(),
-                      icon: const Icon(Icons.add_rounded),
-                    ),
-                  ],
-                ),
-                gap,
-                Material(
-                  clipBehavior: Clip.antiAlias,
-                  borderRadius: BorderRadius.circular(22),
-                  child: Ink(
-                    decoration: const BoxDecoration(
-                      image: DecorationImage(
-                        image: AssetImage(sky),
-                        fit: BoxFit.cover,
-                        alignment: Alignment(.55, -.35),
-                      ),
-                    ),
+            ),
+        ],
+      );
+  void showTitle(TitleInfo title, {bool live = false}) {
+    Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => Spotlight(
+                title, () => saved(title), () => edit(title), save,
+                live: live)));
+  }
+
+  Widget home() {
+    final current = entries.where((e) => e.inProgress).firstOrNull;
+    final watching = entries
+        .where((e) => e.status == 'Watching' || e.status == 'Rewatching')
+        .toList(growable: false);
+    final feed = ref.watch(liveTitles);
+    return RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(liveTitles);
+          try {
+            await ref.read(liveTitles.future);
+          } catch (_) {}
+        },
+        child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+            children: [
+              Row(
+                children: [
+                  Expanded(
                     child: InkWell(
-                      onTap: current == null
-                          ? () => edit()
-                          : () => edit(current.title),
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 152),
-                        padding: const EdgeInsets.all(18),
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Color(0xfa16122f),
-                              Color(0xb020143b),
-                              Colors.transparent,
-                            ],
-                            stops: [0, .55, 1],
+                      onTap: () => setState(() => tab = 3),
+                      child: Row(
+                        children: [
+                          ProfileAvatar(profileData?.photo, radius: 23),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayLabel,
+                                  style: heading,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  handle,
+                                  style: const TextStyle(color: soft),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  EpisodeBell(alerts),
+                ],
+              ),
+              gap,
+              YumeStation(
+                  owner: shelf.owner,
+                  tracking: WatchTracking(() => entries, (t) => edit(t))),
+              gap,
+              InkWell(
+                onTap: () {
+                  if (current == null) {
+                    setState(() => tab = 1);
+                  } else {
+                    showTitle(current.title);
+                  }
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(21),
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      Positioned.fill(child: _themeBanner()),
+                      const Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [Color(0xaa0b0916), Color(0x00000000)],
+                            ),
                           ),
                         ),
+                      ),
+                      Container(
+                        constraints: const BoxConstraints(minHeight: 118),
                         alignment: Alignment.centerLeft,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
                         child: FractionallySizedBox(
-                          widthFactor: .73,
+                          widthFactor: .72,
                           child: Column(
+                            mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
                                 current == null
-                                    ? 'YOUR COLLECTION'
-                                    : 'CONTINUE  •  ${current.title.progressText(current.progress)}',
-                                style: const TextStyle(
-                                  color: cyan,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                current?.title.name ?? 'Start your list',
-                                style: heading,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                current == null
-                                    ? 'Add a title manually  +'
-                                    : 'Update progress  →',
-                                style: const TextStyle(
-                                  color: Color(0xffe5d5ff),
+                                    ? 'Start your journey'
+                                    : 'Continue your journey',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
+                              const SizedBox(height: 6),
+                              Text(
+                                current?.title.name ?? 'Explore titles',
+                                style: railTitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (current != null) ...[
+                                Text(progress(current)),
+                                if (current.progressFraction >= 0) ...[
+                                  gap,
+                                  FractionallySizedBox(
+                                    widthFactor: .75,
+                                    child: meter(current.progressFraction),
+                                  ),
+                                ],
+                              ],
                             ],
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
-                gap,
-                TextField(
-                  controller: query,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => find(),
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    hintText: 'Search ${search.kind.toLowerCase()}',
-                    prefixIcon: IconButton(
-                      tooltip: 'Search',
-                      icon: const Icon(Icons.search),
-                      onPressed: () => find(),
+              ),
+              gap,
+              Row(
+                children: [
+                  const Expanded(child: Text('Watching List', style: heading)),
+                  TextButton(
+                    onPressed: () => goList('Watching'),
+                    child: Text(
+                      'See all',
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary),
                     ),
-                    suffixIcon: query.text.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.close),
-                            onPressed: () {
-                              query.clear();
-                              find();
-                            },
-                          ),
                   ),
+                ],
+              ),
+              if (watching.isEmpty)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Find a show to start watching'),
+                  trailing: const Icon(Icons.arrow_forward),
+                  onTap: () => setState(() => tab = 1),
                 ),
+              if (watching.isNotEmpty)
+                WatchingShelf(
+                  shows: watching,
+                  onEdit: (e) => showTitle(e.title),
+                  onAdvance: (e) => save(e.next()),
+                ),
+              space,
+              WeekRoute(entries, openActivity),
+              space,
+              const Text('Airing & ongoing', style: heading),
+              const SizedBox(height: 12),
+              feed.when(
+                  loading: () => const LinearProgressIndicator(),
+                  error: (_, __) => TextButton(
+                      onPressed: () => ref.invalidate(liveTitles),
+                      child: const Text('Catalog unavailable · Retry')),
+                  data: (items) => LayoutBuilder(builder: (context, b) {
+                        final width =
+                            ((b.maxWidth - 20) / 3).clamp(86.0, 174.0);
+                        return SizedBox(
+                            height: width * 1.55,
+                            child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: items.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(width: 10),
+                                itemBuilder: (_, i) {
+                                  final t = items[i];
+                                  return InkWell(
+                                      onTap: () => showTitle(t, live: true),
+                                      child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          child: SizedBox(
+                                              width: width,
+                                              child: Stack(
+                                                  fit: StackFit.expand,
+                                                  children: [
+                                                    Poster(t),
+                                                    const DecoratedBox(
+                                                        decoration: BoxDecoration(
+                                                            gradient: LinearGradient(
+                                                                begin: Alignment
+                                                                    .topCenter,
+                                                                end: Alignment
+                                                                    .bottomCenter,
+                                                                colors: [
+                                                          Colors.transparent,
+                                                          Colors.black
+                                                        ],
+                                                                stops: [
+                                                          .38,
+                                                          1
+                                                        ]))),
+                                                    Positioned(
+                                                        bottom: 9,
+                                                        left: 5,
+                                                        right: 5,
+                                                        child:
+                                                            Column(children: [
+                                                          Text(t.name,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .center,
+                                                              maxLines: 2,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold)),
+                                                          Text(t.kind,
+                                                              style:
+                                                                  const TextStyle(
+                                                                      fontSize:
+                                                                          12))
+                                                        ]))
+                                                  ]))));
+                                }));
+                      })),
+              const SizedBox(height: 10),
+              const Text('Kitsu  •  TVmaze · CC BY-SA',
+                  style: TextStyle(fontSize: 11, color: soft))
+            ]));
+  }
+
+  Widget _themeBanner() => ValueListenableBuilder<StationTheme>(
+      valueListenable: themeChoice,
+      builder: (_, choice, __) => AnimatedSwitcher(
+          duration: const Duration(milliseconds: 300),
+          child: SizedBox.expand(
+              key: ValueKey(choice), child: Scenery(choice: choice))));
+  Widget discover() {
+    final games = search.kind == 'Games';
+    final feed = exploreFeed((search: search, genre: genre));
+    final data = ref.watch(feed);
+    final landing = search.kind == 'All' && search.query.isEmpty;
+    return CustomScrollView(
+      controller: scroll,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: SizedBox(
+                        height: 116,
+                        child: Stack(fit: StackFit.expand, children: [
+                          _themeBanner(),
+                          const DecoratedBox(
+                              decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                Colors.transparent,
+                                Colors.black87
+                              ]))),
+                          Positioned(
+                              bottom: 8,
+                              left: 16,
+                              right: 8,
+                              child: Row(children: [
+                                const Expanded(
+                                    child: Text('Explore', style: railTitle)),
+                                IconButton.filledTonal(
+                                    tooltip: 'Add a title',
+                                    onPressed: () => edit(),
+                                    icon: const Icon(Icons.add))
+                              ]))
+                        ]))),
                 gap,
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 0,
+                field(query, 'Search titles', () {
+                  genre = null;
+                  find();
+                }),
+                const SizedBox(height: 6),
+                tabs(
+                  [
+                    'All',
+                    'Anime',
+                    'Manga',
+                    'Games',
+                    ...kinds.where(
+                      (k) => !['Anime', 'Manga', 'Games'].contains(k),
+                    ),
+                  ],
+                  search.kind,
+                  (k) {
+                    genre = null;
+                    find(kind: k);
+                  },
+                ),
+                space,
+                Row(
                   children: [
-                    for (final kind in kinds)
-                      ChoiceChip(
-                        labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        labelStyle: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        selectedColor: purple,
-                        showCheckmark: false,
-                        label: Text(kind),
-                        selected: search.kind == kind,
-                        onSelected: (_) => find(kind: kind),
+                    Expanded(
+                      child: Text(
+                        genre ??
+                            (search.query.isNotEmpty
+                                ? 'Search results'
+                                : landing
+                                    ? 'Trending'
+                                    : 'Explore ${search.kind}'),
+                        style: heading,
+                      ),
+                    ),
+                    if (genre != null)
+                      IconButton(
+                        tooltip: 'Clear genre',
+                        onPressed: () {
+                          genre = null;
+                          find(kind: 'All');
+                        },
+                        icon: const Icon(Icons.close),
                       ),
                   ],
                 ),
                 gap,
+                if (landing) ...[
+                  data.when(
+                    data: (items) => items.isEmpty
+                        ? const Text('No results')
+                        : posters(items.take(3).toList()),
+                    loading: () => const LinearProgressIndicator(),
+                    error: (_, __) => TextButton(
+                      onPressed: () => ref.invalidate(feed),
+                      child: const Text('Catalog unavailable · Retry'),
+                    ),
+                  ),
+                  space,
+                  const Text('Genres', style: heading),
+                  const SizedBox(height: 10),
+                  for (final pair in [
+                    [
+                      ('Action', Icons.bolt_outlined),
+                      ('Fantasy', Icons.castle_outlined),
+                    ],
+                    [
+                      ('Romance', Icons.favorite_border),
+                      ('Mystery', Icons.search),
+                    ],
+                  ])
+                    Row(
+                      children: [
+                        for (final g in pair)
+                          Expanded(
+                            child: Card(
+                              color: Theme.of(context).colorScheme.surface,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  query.clear();
+                                  genre = g.$1;
+                                  find(kind: 'Anime');
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 18,
+                                    horizontal: 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        g.$2,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(child: Text(g.$1)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  space,
+                  const Text('More to explore', style: heading),
+                ],
                 Text(
-                  search.query.isEmpty
-                      ? 'Explore ${search.kind}'
-                      : 'Results for “${search.query}”',
-                  style: heading,
-                ),
-                Text(
-                  'Catalog by ${providerName(search.kind)}',
-                  style: TextStyle(color: muted, fontSize: 12),
+                  search.kind == 'All'
+                      ? 'Kitsu · Cinemeta · Steam · TVmaze • CC BY-SA'
+                      : 'Catalog by ${providerName(search.kind)}',
+                  style: const TextStyle(color: soft, fontSize: 11),
                 ),
                 gap,
               ],
@@ -430,7 +1133,7 @@ class _TrackerState extends ConsumerState<Tracker> {
               children: [
                 const Text('Catalog unavailable. Your list works offline.'),
                 TextButton(
-                  onPressed: () => ref.invalidate(catalogProvider(search)),
+                  onPressed: () => ref.invalidate(feed),
                   child: const Text('Retry search'),
                 ),
               ],
@@ -458,11 +1161,13 @@ class _TrackerState extends ConsumerState<Tracker> {
                               ? 244
                               : 262,
                     ),
-                    itemCount: items.length,
+                    itemCount: landing
+                        ? (items.length - 3).clamp(0, items.length)
+                        : items.length,
                     itemBuilder: (_, i) {
-                      final t = items[i];
+                      final t = items[landing ? i + 3 : i];
                       return InkWell(
-                        onTap: () => edit(t),
+                        onTap: () => showTitle(t),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -545,15 +1250,30 @@ class _TrackerState extends ConsumerState<Tracker> {
     );
   }
 
+  Future<void> openActivity() async {
+    if (writing || !ready) return;
+    final selected = await Navigator.push<TitleInfo>(
+      context,
+      MaterialPageRoute(builder: (_) => LibraryActivity(entries)),
+    );
+    if (mounted && selected != null) await edit(selected);
+  }
+
   Widget library() {
     final shown = entries
         .where(
           (e) =>
               (group == null || e.details.collections.contains(group)) &&
-              e.title.name.toLowerCase().contains(localQuery) &&
+              [
+                e.title.name,
+                e.details.platform,
+                ...e.details.collections,
+              ].any((v) => v.toLowerCase().contains(localQuery)) &&
               (category == 'All formats' || e.title.kind == category) &&
               (filter == 'All' ||
                   filter == e.status ||
+                  (filter == 'Watching' && e.status == 'Rewatching') ||
+                  (filter == 'In progress' && e.inProgress) ||
                   (filter == 'Repeating' && e.status == e.title.repeat) ||
                   (filter == 'Planned' && e.status == e.title.plan) ||
                   (filter == 'Favorites' && e.favorite)),
@@ -561,188 +1281,216 @@ class _TrackerState extends ConsumerState<Tracker> {
         .toList();
     final groups = entries.expand((e) => e.details.collections).toSet().toList()
       ..sort();
+    if (sort == 'Progress')
+      shown.sort((a, b) => b.progressFraction.compareTo(a.progressFraction));
     if (sort == 'Title')
-      shown.sort((a, b) =>
-          a.title.name.toLowerCase().compareTo(b.title.name.toLowerCase()));
+      shown.sort(
+        (a, b) =>
+            a.title.name.toLowerCase().compareTo(b.title.name.toLowerCase()),
+      );
     if (sort == 'Score') shown.sort((a, b) => b.score.compareTo(a.score));
-    return ListView(
-      padding: const EdgeInsets.all(18),
-      children: [
-        Row(
+    void refresh() =>
+        setState(() => localQuery = listQuery.text.toLowerCase().trim());
+    return ListView.builder(
+      controller: listScroll,
+      padding: const EdgeInsets.all(16),
+      itemCount: shown.length + 1,
+      itemBuilder: (_, i) {
+        if (i > 0) return rowFor(shown[i - 1]);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Expanded(child: Text('My List', style: heading)),
-            PopupMenuButton<String>(
-                tooltip: 'Sort library',
-                initialValue: sort,
-                icon: const Icon(Icons.sort),
-                onSelected: (value) => setState(() => sort = value),
-                itemBuilder: (_) => [
-                      for (final value in ['Recent', 'Title', 'Score'])
-                        PopupMenuItem(value: value, child: Text(value))
-                    ]),
-            IconButton.filledTonal(
-              onPressed: () => edit(),
-              tooltip: 'Add a title',
-              icon: const Icon(Icons.add),
-            ),
-          ],
-        ),
-        gap,
-        if (groups.isNotEmpty) ...[
-          DropdownButtonFormField<String>(
-              key: ValueKey(group),
-              initialValue: group ?? '',
-              isExpanded: true,
-              decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.folder_outlined)),
-              items: [
-                const DropdownMenuItem(
-                    value: '', child: Text('All collections')),
-                for (final g in groups)
-                  DropdownMenuItem(
-                      value: g, child: Text(g, overflow: TextOverflow.ellipsis))
+            Row(
+              children: [
+                const Expanded(child: Text('My List', style: railTitle)),
+                IconButton(
+                  tooltip: 'Activity history',
+                  icon: const Icon(Icons.history),
+                  onPressed: openActivity,
+                ),
+                IconButton(
+                  tooltip: 'Add a title',
+                  onPressed: () => edit(),
+                  icon: const Icon(Icons.add),
+                ),
               ],
-              onChanged: (g) => setState(() => group = g == '' ? null : g)),
-          gap,
-        ],
-        DropdownButtonFormField<String>(
-          initialValue: category,
-          decoration: const InputDecoration(prefixIcon: Icon(Icons.tune)),
-          items: [
-            for (final k in ['All formats', ...kinds])
-              DropdownMenuItem(value: k, child: Text(k)),
-          ],
-          onChanged: (k) => setState(() => category = k!),
-        ),
-        gap,
-        TextField(
-          onChanged: (v) => setState(() => localQuery = v.toLowerCase().trim()),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
-            hintText: 'Filter your titles',
-          ),
-        ),
-        gap,
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final label in [
+            ),
+            tabs(
+              [
                 'All',
-                'Watching',
-                'Playing',
-                'Reading',
-                'Planned',
-                'Repeating',
+                'In progress',
                 'Completed',
                 'Favorites',
+                'Watching',
+                'Reading',
+                'Playing',
+                'Planned',
+                'Repeating',
                 'Paused',
                 'Dropped',
-              ])
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(label),
-                    showCheckmark: false,
-                    selectedColor: purple,
-                    selected: filter == label,
-                    onSelected: (_) => setState(() => filter = label),
+              ],
+              filter,
+              (v) => setState(() => filter = v),
+            ),
+            gap,
+            Row(
+              children: [
+                Expanded(
+                  child: field(
+                    listQuery,
+                    'Search my list',
+                    refresh,
+                    live: true,
                   ),
                 ),
-            ],
-          ),
-        ),
-        gap,
-        if (shown.isEmpty)
-          Center(
-            child: Text(
-              entries.isEmpty
-                  ? 'Find your first title in Discover.'
-                  : 'No matching titles.',
-              style: const TextStyle(color: muted),
+                IconButton(
+                  tooltip: 'Filters and sorting',
+                  onPressed: () => setState(() => showFilters = !showFilters),
+                  icon: Icon(
+                    Icons.tune,
+                    color: showFilters ||
+                            group != null ||
+                            category != 'All formats' ||
+                            sort != 'Recent'
+                        ? Theme.of(context).colorScheme.primary
+                        : soft,
+                  ),
+                ),
+              ],
             ),
-          ),
-        for (final e in shown)
-          Card(
-            color: panel,
-            margin: const EdgeInsets.only(bottom: 12),
-            child: InkWell(
-              onTap: () => edit(e.title),
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    SizedBox(width: 60, height: 88, child: Poster(e.title)),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            e.title.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                            ),
-                          ),
-                          Text(
-                            e.title.kind,
-                            style: const TextStyle(color: cyan, fontSize: 11),
-                          ),
-                          Text(
-                            '${e.status}${e.score == 0 ? '' : '  ★ ${e.score}'}',
-                            style: const TextStyle(color: Color(0xffba9eff)),
-                          ),
-                          Text(
-                            e.title.progressText(e.progress),
-                            style: const TextStyle(color: muted),
-                          ),
-                          if (e.details.section != null)
-                            Text(
-                                '${e.title.sectionLabel} ${e.details.section}'),
-                          if (e.details.percent != null)
-                            Text('${e.details.percent}% complete'),
-                          if (e.details.platform.isNotEmpty)
-                            Text(e.details.platform),
-                          if (e.title.total != null)
-                            LinearProgressIndicator(
-                              value: e.progress / e.title.total!,
-                              color: cyan,
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (e.status != 'Completed' &&
-                        e.progress < (e.title.total ?? 999999))
-                      IconButton(
-                        tooltip: e.title.film
-                            ? 'Mark watched'
-                            : e.title.game
-                                ? 'Add one hour'
-                                : 'Add one',
-                        icon: Icon(
-                          e.title.film
-                              ? Icons.check_circle_outline
-                              : Icons.add_circle,
-                          color: cyan,
+            gap,
+            if (showFilters) ...[
+              DropdownButtonFormField<String>(
+                initialValue: sort,
+                decoration: const InputDecoration(labelText: 'Sort by'),
+                items: [
+                  for (final v in ['Recent', 'Score', 'Title', 'Progress'])
+                    DropdownMenuItem(value: v, child: Text(v)),
+                ],
+                onChanged: (v) => setState(() => sort = v!),
+              ),
+              gap,
+              DropdownButtonFormField<String>(
+                initialValue: category,
+                decoration: const InputDecoration(labelText: 'Format'),
+                items: [
+                  for (final v in ['All formats', ...kinds])
+                    DropdownMenuItem(value: v, child: Text(v)),
+                ],
+                onChanged: (v) => setState(() => category = v!),
+              ),
+              gap,
+              if (groups.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  key: ValueKey(group),
+                  initialValue: group ?? '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Collection'),
+                  items: [
+                    for (final v in ['', ...groups])
+                      DropdownMenuItem(
+                        value: v,
+                        child: Text(
+                          v.isEmpty ? 'All collections' : v,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        onPressed: () => save(e.next()),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => group = v == '' ? null : v),
+                ),
+              TextButton(
+                onPressed: () {
+                  sort = 'Recent';
+                  goList('All');
+                },
+                child: const Text('Reset filters'),
+              ),
+            ],
+            if (shown.isEmpty)
+              Text(
+                entries.isEmpty
+                    ? 'Add your first title in Explore.'
+                    : 'No matching titles.',
+                style: const TextStyle(color: soft),
+              ),
+            if (shown.isNotEmpty)
+              Text(
+                '${shown.length} titles · Hold a title to toggle favorite',
+                style: const TextStyle(color: soft, fontSize: 12),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  List<String> pins = [];
+  String get pinKey => 'pins.v1.${shelf.owner}';
+  Future<void> pickPins(List<Entry> favorites) async {
+    if (favorites.isEmpty) {
+      goList('All');
+      return;
+    }
+    final selection = pins
+        .where((id) => favorites.any((e) => e.title.id == id))
+        .take(3)
+        .toList();
+    final value = await showModalBottomSheet<List<String>>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (context) => StatefulBuilder(
+        builder: (context, change) => SafeArea(
+          child: Column(
+            children: [
+              ListTile(
+                title: const Text('Pin up to three favorites'),
+                trailing: TextButton(
+                  onPressed: () => Navigator.pop(context, selection),
+                  child: const Text('Save'),
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  children: [
+                    for (final e in favorites)
+                      CheckboxListTile(
+                        value: selection.contains(e.title.id),
+                        title: Text(e.title.name),
+                        onChanged: (v) => change(() {
+                          if (v != true) {
+                            selection.remove(e.title.id);
+                          } else if (selection.length < 3) {
+                            selection.add(e.title.id);
+                          }
+                        }),
                       ),
                   ],
                 ),
               ),
-            ),
+            ],
           ),
-      ],
+        ),
+      ),
     );
+    if (value == null || !mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!await prefs.setStringList(pinKey, value))
+        throw StateError('storage');
+      if (mounted) setState(() => pins = value);
+    } catch (_) {
+      if (mounted) toast('Could not save pins.');
+    }
   }
 
   Widget profile() {
     final rated = entries.where((e) => e.score > 0);
     final stats = {
       'Titles saved': '${entries.length}',
+      'In progress': '${entries.where((e) => e.inProgress).length}',
+      'Favorite titles': '${entries.where((e) => e.favorite).length}',
+      'Collections':
+          '${entries.expand((e) => e.details.collections).toSet().length}',
       'Completed': '${entries.where((e) => e.status == 'Completed').length}',
       for (final label in [
         'Episodes watched',
@@ -756,92 +1504,203 @@ class _TrackerState extends ConsumerState<Tracker> {
           ? '–'
           : '${(rated.fold<int>(0, (n, e) => n + e.score) / rated.length).toStringAsFixed(1)} / 10',
     };
+    final favorites = entries.where((e) => e.favorite).toList();
+    final pinned = [
+      for (final id in pins) ...favorites.where((e) => e.title.id == id),
+    ];
+    final visible =
+        pins.isEmpty ? favorites.take(3).toList() : pinned.take(3).toList();
     return ListView(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.only(bottom: 28),
       children: [
-        Center(child: ClipOval(child: Image.asset(fox, width: 96))),
-        gap,
-        Text(
-          profileData?.username.isNotEmpty == true
-              ? '@${profileData!.username}'
-              : widget.email.split('@').first,
-          style: heading,
-          textAlign: TextAlign.center,
+        Stack(
+          children: [
+            Positioned.fill(
+              child: BannerPicture(shelf.owner, key: bannerKey),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 14, 6),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Image.asset('assets/images/kitsune.png',
+                          width: 28, height: 28, excludeFromSemantics: true),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Profile',
+                          style: TextStyle(
+                            letterSpacing: .3,
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(
+                    height: (MediaQuery.sizeOf(context).width * .38)
+                        .clamp(112.0, 220.0)
+                        .toDouble(),
+                  ),
+                  Row(
+                    children: [
+                      ProfileAvatar(profileData?.photo, radius: 33),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              displayLabel,
+                              style: railTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              handle,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: 'Profile options',
+                        onPressed: openProfileMenu,
+                        icon: const Icon(Icons.edit_outlined),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        Text(
-          guest ? 'Local library · No account required' : widget.email,
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: muted),
-        ),
-        if (profileData?.biography.isNotEmpty == true)
-          Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(profileData!.biography, textAlign: TextAlign.center)),
-        if (profiles != null)
-          TextButton.icon(
-              onPressed: editProfile,
-              icon: const Icon(Icons.edit_outlined),
-              label: const Text('Edit private profile')),
-        gap,
-        Card(
-          color: panel,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final s in stats.entries)
-                ListTile(
-                  title: Text(s.key),
-                  trailing: Text(
-                    s.value,
-                    style: const TextStyle(
-                      color: cyan,
-                      fontWeight: FontWeight.bold,
+              if (profileData?.biography.isNotEmpty == true)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(profileData!.biography),
+                ),
+              gap,
+              Ticket(stats),
+              gap,
+              const EverestCard(),
+              space,
+              WeekRoute(entries, openActivity, detailed: true),
+              gap,
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Pinned favorites', style: heading),
+                  ),
+                  IconButton(
+                    tooltip: 'Choose favorites',
+                    icon: Icon(
+                      Icons.push_pin_outlined,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
+                    onPressed: () => pickPins(favorites),
+                  ),
+                ],
+              ),
+              if (visible.isEmpty)
+                TextButton(
+                  onPressed: () => goList('All'),
+                  child: const Text('Hold a title in My List to favorite it'),
+                )
+              else
+                Row(
+                  children: [
+                    for (final item in visible)
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => showTitle(item.title),
+                          child: Container(
+                            margin: const EdgeInsets.all(4),
+                            padding: const EdgeInsets.all(2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xffddcdbb),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: AspectRatio(
+                              aspectRatio: .87,
+                              child: Poster(item.title),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              gap,
+              ExpansionTile(
+                title: const Text('Library statistics'),
+                children: [
+                  for (final s in stats.entries)
+                    ListTile(
+                      title: Text(s.key),
+                      trailing: Text(
+                        s.value,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: const Text('Activity history'),
+                subtitle: const Text('View updates by date and format'),
+                onTap: openActivity,
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('Settings'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => SettingsScreen(
+                        guest: guest,
+                        identity: () => (
+                              name: displayLabel,
+                              handle: handle,
+                              photo: profileData?.photo
+                            ),
+                        edit: profiles == null ? null : editProfile,
+                        sync: !guest && AuthStore.useSupabase
+                            ? syncLibrary
+                            : null,
+                        readList: !kIsWeb &&
+                                defaultTargetPlatform == TargetPlatform.android
+                            ? importList
+                            : null,
+                        writeList: exportLibrary,
+                        canExport: () => entries.isNotEmpty),
                   ),
                 ),
+              ),
+              gap,
+              OutlinedButton(
+                onPressed: () async {
+                  try {
+                    await widget.onLogout();
+                  } catch (_) {
+                    if (mounted) toast('Sign out failed. Please retry.');
+                  }
+                },
+                child: const Text('Sign out'),
+              ),
             ],
           ),
-        ),
-        gap,
-        if (!guest && AuthStore.useSupabase)
-          ListTile(
-              leading: const Icon(Icons.cloud_sync_outlined),
-              title: const Text('Cloud sync'),
-              subtitle: const Text(
-                  'Saved on this device. Tap to review and sync changes.'),
-              onTap: ready && !writing ? syncLibrary : null)
-        else
-          const Text(
-            'Your list is saved on this device only.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: muted),
-          ),
-        gap,
-        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-          ListTile(
-              leading: const Icon(Icons.download_outlined),
-              title: const Text('Export library'),
-              subtitle: const Text(
-                  'JSON includes private notes and history. Choose a secure location.'),
-              enabled: !exporting && !writing && entries.isNotEmpty,
-              onTap: exportLibrary),
-        const AboutTile(),
-        ListTile(
-          leading: const Icon(Icons.settings_outlined),
-          title: const Text('Settings'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(context,
-              MaterialPageRoute(builder: (_) => SettingsScreen(guest: guest))),
-        ),
-        gap,
-        OutlinedButton(
-          onPressed: () async {
-            try {
-              await widget.onLogout();
-            } catch (_) {
-              if (mounted) toast('Sign out failed. Please retry.');
-            }
-          },
-          child: const Text('Sign out'),
         ),
       ],
     );

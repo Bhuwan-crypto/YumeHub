@@ -106,6 +106,18 @@ class TrackingDetails {
 }
 
 extension PersonalTracking on Entry {
+  // Unknown totals sort after measurable progress.
+  double get progressFraction {
+    if (status == 'Completed') return 1.0;
+    if (title.game)
+      return this.details.percent == null
+          ? -1.0
+          : (this.details.percent! / 100).clamp(0.0, 1.0).toDouble();
+    final total = title.total;
+    if (total == null || total <= 0) return -1.0;
+    return (progress / total).clamp(0.0, 1.0).toDouble();
+  }
+
   bool get inProgress => status == title.active || status == title.repeat;
   Entry recorded(Entry? prior, {DateTime? now}) =>
       Entry(title, status, progress, score, favorite,

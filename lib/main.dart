@@ -1,10 +1,15 @@
+import 'screens/themes.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'screens/login.dart';
 import 'services/auth.dart';
 
-void main() => runApp(const ProviderScope(child: FirstApp()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await restoreTheme();
+  runApp(const ProviderScope(child: FirstApp()));
+}
 
 const purple = Color(0xff8B5CF6);
 const night = Color(0xff0B0B14);
@@ -27,35 +32,37 @@ final startupProvider = FutureProvider((ref) async {
 class FirstApp extends StatelessWidget {
   const FirstApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-        title: 'YumeHub',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: night,
-          colorScheme: const ColorScheme.dark(
-            primary: purple,
-            secondary: cyan,
-            surface: panel,
-            error: pink,
-          ),
-          inputDecorationTheme: InputDecorationTheme(
-            filled: true,
-            fillColor: panel,
-            prefixIconColor: const Color(0xffb4a6d7),
-            hintStyle: const TextStyle(color: Color(0xff9997b2)),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide.none,
+  Widget build(BuildContext context) => ValueListenableBuilder<StationTheme>(
+      valueListenable: themeChoice,
+      builder: (context, palette, _) => MaterialApp(
+            title: 'YumeHub',
+            debugShowCheckedModeBanner: false,
+            theme: ThemeData(
+              brightness: Brightness.dark,
+              scaffoldBackgroundColor: palette.background,
+              colorScheme: ColorScheme.dark(
+                primary: palette.accent,
+                secondary: palette.accent,
+                surface: palette.surface,
+                error: pink,
+              ),
+              inputDecorationTheme: InputDecorationTheme(
+                filled: true,
+                fillColor: palette.surface,
+                prefixIconColor: const Color(0xffb4a6d7),
+                hintStyle: const TextStyle(color: Color(0xff9997b2)),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide(color: palette.accent),
+                ),
+              ),
             ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: const BorderSide(color: purple),
-            ),
-          ),
-        ),
-        home: const Gate(),
-      );
+            home: const Gate(),
+          ));
 }
 
 class Gate extends ConsumerWidget {

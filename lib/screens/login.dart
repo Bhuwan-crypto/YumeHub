@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:app_links/app_links.dart';
 import '../services/cloud_auth.dart';
 import 'tracker.dart';
+import 'identity_fields.dart';
+import '../services/profile.dart';
 import 'code_dialog.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +20,8 @@ class Login extends ConsumerStatefulWidget {
 }
 
 class _LoginState extends ConsumerState<Login> {
+  final identityKey = GlobalKey<IdentityState>();
+  final username = TextEditingController();
   final form = GlobalKey<FormState>();
   final email = TextEditingController(), password = TextEditingController();
   late String? user = widget.initialEmail;
@@ -74,6 +78,7 @@ class _LoginState extends ConsumerState<Login> {
   void dispose() {
     links?.cancel();
     signedOut?.cancel();
+    username.dispose();
     email.dispose();
     password.dispose();
     super.dispose();
@@ -83,6 +88,7 @@ class _LoginState extends ConsumerState<Login> {
     if (busy) return;
     form.currentState?.reset();
     setState(() {
+      username.clear();
       signup = create;
       reset = recover;
       password.clear();
@@ -147,7 +153,19 @@ class _LoginState extends ConsumerState<Login> {
           );
         return null;
       }
+      final details = signup && AuthStore.useSupabase
+          ? identityKey.currentState?.profile(username.text, '')
+          : null;
       final result = await auth.submit(address, password.text, signup);
+      final uid = auth.cloud.signupId;
+      if (details != null && uid != null) {
+        try {
+          await details.stage(auth.cloud.host, uid);
+        } catch (_) {
+          notify('Add your details from Profile after sign-in.');
+        }
+      }
+      username.clear();
       if (result == null && mounted) {
         if (codes) return confirm(address, recovery: false);
         notify(
@@ -344,6 +362,20 @@ class _LoginState extends ConsumerState<Login> {
                 style: const TextStyle(color: Color(0xffb5b3c8), fontSize: 14),
               ),
               const SizedBox(height: 22),
+              if (signup && AuthStore.useSupabase) ...[
+                IdentityFields(key: identityKey, enabled: !busy),
+                TextFormField(
+                    controller: username,
+                    enabled: !busy,
+                    maxLength: 30,
+                    validator: PrivateProfile.validateName,
+                    decoration: const InputDecoration(
+                        labelText: 'Username', prefixText: '@')),
+                const Text(
+                    'Optional details stay on this device until you confirm them after signing in.',
+                    style: TextStyle(color: muted, fontSize: 12)),
+                const SizedBox(height: 16)
+              ],
               TextFormField(
                 controller: email,
                 enabled: !busy,
