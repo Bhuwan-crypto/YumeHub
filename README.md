@@ -4,7 +4,7 @@
 
 <br>
 
-[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-7651C4?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bhuwan-crypto/YumeHub/raw/refs/heads/main/downloads/YumeHub.apk)
+[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-7651C4?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bhuwan-crypto/YumeHub/releases/latest/download/app-release.apk)
 
 Version 1.0.0 · Free download
 
