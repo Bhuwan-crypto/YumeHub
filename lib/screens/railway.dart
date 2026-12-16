@@ -73,7 +73,11 @@ class WeekRoute extends StatelessWidget {
               Expanded(
                   child: Center(
                       child: Text(day,
-                          style: const TextStyle(color: soft, fontSize: 12))))
+                          style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                              fontSize: 12))))
           ])
         ]));
   }
@@ -188,8 +192,9 @@ class Ticket extends StatelessWidget {
                 Text(stats[pair.$1]!.split(' / ').first, style: railTitle),
                 Text(pair.$2,
                     textAlign: TextAlign.center,
-                    style:
-                        const TextStyle(fontSize: 12, color: Color(0xffe4d8f4)))
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant))
               ])),
             const SizedBox(width: 8),
             Column(children: [
@@ -198,7 +203,7 @@ class Ticket extends StatelessWidget {
                     width: 17,
                     height: i % 3 == 0 ? 2 : 1,
                     margin: const EdgeInsets.only(bottom: 2),
-                    color: const Color(0xffba9ad9))
+                    color: Theme.of(context).colorScheme.primary.withAlpha(170))
             ]),
             const SizedBox(width: 6)
           ])));

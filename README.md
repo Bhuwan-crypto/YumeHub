@@ -4,28 +4,19 @@
 
 <br>
 
-[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-7651C4?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bhuwan-crypto/YumeHub/releases/latest/download/app-release.apk)
+[![Download for Android](https://img.shields.io/badge/Download%20for%20Android-7651C4?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Bhuwan-crypto/YumeHub/raw/refs/heads/main/downloads/YumeHub.apk)
 
-Version 1.0.0 · Free download
+Android APK · 91.2 MiB · Cloud sign-in enabled
 
 </div>
 
 ## Features
 
-- Personal entertainment library
-- Progress tracking and ratings
-- Collections and reviews
-- Offline access
-- Cloud synchronization (in testing)
-- Guest mode
-
-## Coming Soon
-
-- Yume AI
-- Music and playlists
-- Anime streaming and manga reading
-- Everest Journey
-- Web version
+- Track anime, manga, manhwa, movies, series and games
+- Explore YumeWatch, YumeRead and YumeMusic
+- Get personalized recommendations with YumeAI
+- Earn camp badges on your Everest Journey
+- Import and export XML or JSON, use guest mode or sync your library
 
 ---
 

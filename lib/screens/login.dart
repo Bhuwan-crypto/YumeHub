@@ -194,84 +194,54 @@ class _LoginState extends ConsumerState<Login> {
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 800;
-        final hero = Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset(
-              sky,
-              fit: BoxFit.cover,
-              alignment: const Alignment(.48, 0),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: const [Color(0x220b0b14), Color(0x000b0b14), night],
-                  stops: [0, wide ? 0.48 : 0.4, 1],
-                ),
-              ),
-            ),
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Color(0x990b0b14), Colors.transparent],
-                ),
-              ),
-            ),
-            Positioned(
-              left: wide ? 42 : 24,
-              bottom: wide ? 50 : 12,
-              right: 12,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: purple.withValues(alpha: .4),
-                          blurRadius: 24,
-                        ),
-                      ],
-                    ),
-                    child: ClipOval(
-                      child: Image.asset(fox, width: wide ? 104 : 70),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text.rich(
-                    TextSpan(
-                      text: 'Yume',
-                      children: const [
-                        TextSpan(
-                          text: 'Hub',
-                          style: TextStyle(color: Color(0xffb99bff)),
-                        ),
-                      ],
-                    ),
-                    style: TextStyle(
-                      fontSize: wide ? 52 : 34,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -1.4,
-                      height: 1.12,
-                    ),
-                  ),
-                  const SizedBox(height: 5),
-                  const Text(
-                    'Watch. Read. Track.',
-                    style: TextStyle(
-                      fontSize: 14,
-                      letterSpacing: 1.2,
-                      color: Color(0xffded3f9),
-                    ),
-                  ),
+        final hero = Stack(fit: StackFit.expand, children: [
+          Image.asset(
+            sky,
+            fit: BoxFit.cover,
+            alignment: const Alignment(.48, 0),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: const [
+                  Color(0x220b0b14),
+                  Color(0x000b0b14),
+                  Color(0xcc0b0b14)
                 ],
+                stops: [0, wide ? 0.48 : 0.4, 1],
               ),
             ),
-          ],
-        );
+          ),
+          DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Color(0x990b0b14), Colors.transparent],
+              ),
+            ),
+          ),
+          Positioned(
+              left: 22,
+              right: 22,
+              bottom: wide ? 42 : 16,
+              child: Row(children: [
+                ClipOval(child: Image.asset(fox, width: wide ? 72 : 44)),
+                const SizedBox(width: 12),
+                Flexible(
+                    child: Text.rich(
+                        const TextSpan(text: 'Yume', children: [
+                          TextSpan(
+                              text: 'Hub',
+                              style: TextStyle(color: Color(0xffcab9ff)))
+                        ]),
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: wide ? 46 : 30,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -1.2)))
+              ]))
+        ]);
         final card = Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 485),
@@ -303,9 +273,9 @@ class _LoginState extends ConsumerState<Login> {
           child: Column(
             children: [
               SizedBox(
-                height: (MediaQuery.sizeOf(context).height * .32).clamp(
-                  212.0,
-                  350.0,
+                height: (MediaQuery.sizeOf(context).height * .215).clamp(
+                  138.0,
+                  210.0,
                 ),
                 child: hero,
               ),
@@ -343,25 +313,29 @@ class _LoginState extends ConsumerState<Login> {
                         ? 'Create account'
                         : 'Welcome back',
                 style: const TextStyle(
-                  fontSize: 28,
+                  fontSize: 24,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -.7,
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                reset
-                    ? codes
-                        ? 'Enter your email to receive a reset code.'
-                        : 'Enter your email to receive a reset link.'
-                    : AuthStore.isDemo
-                        ? 'Use a test password. Cloud sign-in is off.'
-                        : signup
-                            ? 'Join YumeHub with your email.'
-                            : 'Sign in to your YumeHub account.',
-                style: const TextStyle(color: Color(0xffb5b3c8), fontSize: 14),
-              ),
-              const SizedBox(height: 22),
+              if (reset || AuthStore.isDemo) ...[
+                const SizedBox(height: 6),
+                Text(
+                  reset
+                      ? codes
+                          ? 'Enter your email to receive a reset code.'
+                          : 'Enter your email to receive a reset link.'
+                      : AuthStore.isDemo
+                          ? 'Use a test password. Cloud sign-in is off.'
+                          : signup
+                              ? 'Join YumeHub with your email.'
+                              : 'Sign in to your YumeHub account.',
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 14),
+                ),
+              ],
+              const SizedBox(height: 18),
               if (signup && AuthStore.useSupabase) ...[
                 IdentityFields(key: identityKey, enabled: !busy),
                 TextFormField(
@@ -373,7 +347,7 @@ class _LoginState extends ConsumerState<Login> {
                         labelText: 'Username', prefixText: '@')),
                 const Text(
                     'Optional details stay on this device until you confirm them after signing in.',
-                    style: TextStyle(color: muted, fontSize: 12)),
+                    style: TextStyle(fontSize: 12)),
                 const SizedBox(height: 16)
               ],
               TextFormField(
@@ -427,29 +401,29 @@ class _LoginState extends ConsumerState<Login> {
                       s!.length < 6 ? 'Use at least 6 characters.' : null,
                 ),
                 if (!signup && !AuthStore.isDemo)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => mode(false, recover: true),
-                      child: const Text('Forgot password?'),
-                    ),
-                  ),
+                  Wrap(alignment: WrapAlignment.spaceBetween, children: [
+                    if (codes && !signup && !reset)
+                      TextButton(
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  final address =
+                                      email.text.trim().toLowerCase();
+                                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                      .hasMatch(address)) {
+                                    setState(() =>
+                                        error = 'Enter a valid email address.');
+                                    return;
+                                  }
+                                  run(() => confirm(address, recovery: false));
+                                },
+                          child: const Text('Verify email')),
+                    TextButton(
+                        onPressed:
+                            busy ? null : () => mode(false, recover: true),
+                        child: const Text('Forgot password?'))
+                  ]),
               ],
-              if (codes && !signup && !reset)
-                TextButton(
-                    onPressed: busy
-                        ? null
-                        : () {
-                            final address = email.text.trim().toLowerCase();
-                            if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-                                .hasMatch(address)) {
-                              setState(
-                                  () => error = 'Enter a valid email address.');
-                              return;
-                            }
-                            run(() => confirm(address, recovery: false));
-                          },
-                    child: const Text('Enter email verification code')),
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 14),
@@ -481,16 +455,17 @@ class _LoginState extends ConsumerState<Login> {
                   label: const Text('Continue as guest'),
                 ),
                 const SizedBox(height: 5),
-                const Text(
-                    'Guest lists stay on this device and are shared by guests.',
+                const Text('Guests share one local list on this device.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: muted)),
+                    style: TextStyle(fontSize: 12)),
               ],
-              if (AuthStore.isDemo || auth.supportsGoogle) ...[
+              if (!reset &&
+                  !signup &&
+                  (AuthStore.isDemo || auth.supportsGoogle)) ...[
                 const SizedBox(height: 14),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
+                    foregroundColor: Theme.of(context).colorScheme.onSurface,
                     minimumSize: const Size(0, 52),
                     side: const BorderSide(color: Color(0xff44395e)),
                     shape: RoundedRectangleBorder(
@@ -525,7 +500,7 @@ class _LoginState extends ConsumerState<Login> {
                 child: TextButton(
                   onPressed: () => mode(!signup && !reset),
                   style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xffc4abff),
+                    foregroundColor: Theme.of(context).colorScheme.primary,
                   ),
                   child: Text(
                     reset

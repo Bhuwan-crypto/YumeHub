@@ -1,5 +1,8 @@
+import 'feature_banner.dart';
 import 'themes.dart';
-import 'station_media.dart' show WatchTracking, closeStationMusic;
+import 'music_bar.dart';
+import 'station_media.dart'
+    show WatchTracking, closeStationMusic, stationTabChanged;
 import 'spotlight.dart';
 import '../services/ongoing.dart';
 import 'dart:convert' show utf8;
@@ -7,7 +10,9 @@ import 'dart:convert' show utf8;
 import 'profile_tools.dart';
 import '../services/xml_import.dart';
 import 'episode_alerts.dart';
-import 'yume_station.dart' show YumeStation, EverestCard;
+import 'yume_station.dart' show YumeStation;
+import 'everest.dart';
+import '../services/everest.dart';
 import 'watching_shelf.dart';
 import 'railway.dart';
 import '../services/rail_catalog.dart';
@@ -57,6 +62,7 @@ class _TrackerState extends ConsumerState<Tracker> {
   late final shelf = Shelf(
     guest ? 'guest.local' : ref.read(authProvider).owner(widget.email),
   );
+  late final Everest journey;
   late final EpisodeAlerts alerts;
   List<Entry> entries = [];
   Profiles? profiles;
@@ -142,6 +148,9 @@ class _TrackerState extends ConsumerState<Tracker> {
       ),
     );
     if (!mounted || result == null) return;
+    journey
+      ..track(result)
+      ..refresh();
     alerts.sync(result);
     setState(() {
       entries = result;
@@ -175,6 +184,7 @@ class _TrackerState extends ConsumerState<Tracker> {
         final updated = [...entries, ...plan.additions];
         await shelf.write(updated);
         if (!mounted) return;
+        journey.track(updated);
         alerts.sync(updated);
         setState(() => entries = updated);
         goList('All');
@@ -246,7 +256,17 @@ class _TrackerState extends ConsumerState<Tracker> {
   }
 
   bool ready = false, failed = false, writing = false;
-  int tab = 0;
+  int _tab = 0;
+  int get tab => _tab;
+  set tab(int value) {
+    if (_tab == value) return;
+    _tab = value;
+    stationTabChanged();
+  }
+
+  Color get secondary => Theme.of(context).brightness == Brightness.light
+      ? Theme.of(context).colorScheme.onSurfaceVariant
+      : soft;
   String sort = 'Recent';
   String? group;
   String category = 'All formats', filter = 'All', localQuery = '';
@@ -256,6 +276,7 @@ class _TrackerState extends ConsumerState<Tracker> {
   @override
   void initState() {
     super.initState();
+    journey = Everest(shelf.owner)..refresh();
     alerts = EpisodeAlerts(shelf.owner);
     load();
     if (!guest && AuthStore.useSupabase) {
@@ -266,6 +287,7 @@ class _TrackerState extends ConsumerState<Tracker> {
 
   @override
   void dispose() {
+    journey.dispose();
     closeStationMusic(shelf.owner);
     alerts.call('stop');
     alerts.dispose();
@@ -282,7 +304,10 @@ class _TrackerState extends ConsumerState<Tracker> {
       final stored = (await SharedPreferences.getInstance()).getStringList(
         pinKey,
       );
-      if (mounted) alerts.sync(data);
+      if (mounted) {
+        journey.track(data);
+        alerts.sync(data);
+      }
       if (mounted)
         setState(() {
           entries = data;
@@ -321,6 +346,7 @@ class _TrackerState extends ConsumerState<Tracker> {
     try {
       await shelf.write(updated);
       if (mounted) {
+        journey.track(updated);
         alerts.sync(updated);
         setState(() {
           entries = updated;
@@ -378,50 +404,54 @@ class _TrackerState extends ConsumerState<Tracker> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      bottomNavigationBar: NavigationBar(
-        height: 70,
-        backgroundColor: Theme.of(context).colorScheme.surface,
-        indicatorColor: Colors.transparent,
-        selectedIndex: tab,
-        onDestinationSelected: (i) {
-          FocusScope.of(context).unfocus();
-          setState(() => tab = i);
-        },
-        destinations: [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(
-              Icons.home,
-              color: Theme.of(context).colorScheme.primary,
+      bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        const MusicBar(),
+        NavigationBar(
+          height: 70,
+          backgroundColor: Theme.of(context).colorScheme.surface,
+          animationDuration: const Duration(milliseconds: 240),
+          indicatorColor: Theme.of(context).colorScheme.primary.withAlpha(22),
+          selectedIndex: tab,
+          onDestinationSelected: (i) {
+            FocusScope.of(context).unfocus();
+            setState(() => tab = i);
+          },
+          destinations: [
+            NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(
+                Icons.home,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              label: 'Home',
             ),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(
-              Icons.explore,
-              color: Theme.of(context).colorScheme.primary,
+            NavigationDestination(
+              icon: Icon(Icons.explore_outlined),
+              selectedIcon: Icon(
+                Icons.explore,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              label: 'Explore',
             ),
-            label: 'Explore',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bookmarks_outlined),
-            selectedIcon: Icon(
-              Icons.bookmarks,
-              color: Theme.of(context).colorScheme.primary,
+            NavigationDestination(
+              icon: Icon(Icons.bookmarks_outlined),
+              selectedIcon: Icon(
+                Icons.bookmarks,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              label: 'My List',
             ),
-            label: 'My List',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(
-              Icons.person,
-              color: Theme.of(context).colorScheme.primary,
+            NavigationDestination(
+              icon: Icon(Icons.person_outline),
+              selectedIcon: Icon(
+                Icons.person,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              label: 'Profile',
             ),
-            label: 'Profile',
-          ),
-        ],
-      ),
+          ],
+        )
+      ]),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -435,15 +465,12 @@ class _TrackerState extends ConsumerState<Tracker> {
                           )
                         : const CircularProgressIndicator(),
                   )
-                : IndexedStack(
-                    index: tab,
-                    children: [
-                      home(),
-                      if (tab == 1) discover() else const SizedBox.shrink(),
-                      library(),
-                      profile(),
-                    ],
-                  ),
+                : _TabMotion(index: tab, children: [
+                    () => home(),
+                    () => discover(),
+                    () => library(),
+                    () => profile()
+                  ]),
           ),
         ),
       ),
@@ -506,42 +533,22 @@ class _TrackerState extends ConsumerState<Tracker> {
         ),
       );
   Widget tabs(List<String> names, String active, ValueChanged<String> select) =>
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final n in names)
-              InkWell(
-                onTap: () => select(n),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 17,
-                    vertical: 13,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(
-                        color: n == active
-                            ? Theme.of(context).colorScheme.primary
-                            : const Color(0xff33313b),
-                        width: n == active ? 3 : 1,
-                      ),
-                    ),
-                  ),
-                  child: Text(
-                    n,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: n == active
-                          ? Theme.of(context).colorScheme.primary
-                          : soft,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      );
+      SizedBox(
+          height: 46,
+          child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: names.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 7),
+              itemBuilder: (_, i) {
+                final n = names[i];
+                return ChoiceChip(
+                    label: Text(n),
+                    selected: n == active,
+                    showCheckmark: false,
+                    onSelected: (_) => select(n),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)));
+              }));
   String progress(Entry e) {
     final t = e.title;
     if (t.game || t.film) return t.progressText(e.progress);
@@ -553,7 +560,9 @@ class _TrackerState extends ConsumerState<Tracker> {
     final done = e.status == 'Completed';
     final canAdd = !done && e.progress < (t.total ?? 999999);
     return InkWell(
-      onTap: () => t.id.startsWith("custom:") || t.id.startsWith("local:")
+      onTap: () => t.id.startsWith('reader:') ||
+              t.id.startsWith("custom:") ||
+              t.id.startsWith("local:")
           ? edit(t)
           : showTitle(t),
       onLongPress: () => save(
@@ -600,7 +609,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                   const SizedBox(height: 4),
                   Text(
                     '${t.kind} · ${done ? "Completed" : progress(e)}',
-                    style: const TextStyle(color: soft, fontSize: 13),
+                    style: TextStyle(color: secondary, fontSize: 13),
                   ),
                   ...[
                     if (!e.inProgress && !done ||
@@ -630,7 +639,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                           if (e.details.platform.isNotEmpty) e.details.platform,
                           ...e.details.collections,
                         ].join(' · '),
-                        style: const TextStyle(color: soft, fontSize: 12),
+                        style: TextStyle(color: secondary, fontSize: 12),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -650,7 +659,12 @@ class _TrackerState extends ConsumerState<Tracker> {
                         ? 'Mark watched'
                         : 'Add one',
                 onPressed: () => save(e.next()),
-                icon: const Icon(Icons.add, color: Colors.white),
+                style: IconButton.styleFrom(
+                    backgroundColor:
+                        Theme.of(context).colorScheme.primaryContainer,
+                    foregroundColor:
+                        Theme.of(context).colorScheme.onPrimaryContainer),
+                icon: const Icon(Icons.add),
               )
             else
               SizedBox(
@@ -758,7 +772,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                                 ),
                                 Text(
                                   handle,
-                                  style: const TextStyle(color: soft),
+                                  style: TextStyle(color: secondary),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -777,76 +791,19 @@ class _TrackerState extends ConsumerState<Tracker> {
                   owner: shelf.owner,
                   tracking: WatchTracking(() => entries, (t) => edit(t))),
               gap,
-              InkWell(
-                onTap: () {
-                  if (current == null) {
-                    setState(() => tab = 1);
-                  } else {
-                    showTitle(current.title);
-                  }
-                },
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(21),
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      Positioned.fill(child: _themeBanner()),
-                      const Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Color(0xaa0b0916), Color(0x00000000)],
-                            ),
-                          ),
-                        ),
-                      ),
-                      Container(
-                        constraints: const BoxConstraints(minHeight: 118),
-                        alignment: Alignment.centerLeft,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 14,
-                        ),
-                        child: FractionallySizedBox(
-                          widthFactor: .72,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                current == null
-                                    ? 'Start your journey'
-                                    : 'Continue your journey',
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                current?.title.name ?? 'Explore titles',
-                                style: railTitle,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              if (current != null) ...[
-                                Text(progress(current)),
-                                if (current.progressFraction >= 0) ...[
-                                  gap,
-                                  FractionallySizedBox(
-                                    widthFactor: .75,
-                                    child: meter(current.progressFraction),
-                                  ),
-                                ],
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              JourneyBanner(
+                  backdrop: _themeBanner(landscape: true),
+                  title: current?.title.name,
+                  caption: current == null ? '' : progress(current),
+                  progress: current?.progressFraction ?? -1,
+                  open: () {
+                    if (current == null) {
+                      setState(() => tab = 1);
+                    } else {
+                      showTitle(current.title);
+                    }
+                  },
+                  edit: current == null ? null : () => edit(current.title)),
               gap,
               Row(
                 children: [
@@ -937,30 +894,43 @@ class _TrackerState extends ConsumerState<Tracker> {
                                                                   TextOverflow
                                                                       .ellipsis,
                                                               style: const TextStyle(
+                                                                  color: Colors
+                                                                      .white,
                                                                   fontWeight:
                                                                       FontWeight
                                                                           .bold)),
                                                           Text(t.kind,
-                                                              style:
-                                                                  const TextStyle(
-                                                                      fontSize:
-                                                                          12))
+                                                              style: const TextStyle(
+                                                                  color: Colors
+                                                                      .white,
+                                                                  fontSize: 12))
                                                         ]))
                                                   ]))));
                                 }));
                       })),
               const SizedBox(height: 10),
-              const Text('Kitsu  •  TVmaze · CC BY-SA',
-                  style: TextStyle(fontSize: 11, color: soft))
+              Text('Kitsu  •  TVmaze · CC BY-SA',
+                  style: TextStyle(fontSize: 11, color: secondary))
             ]));
   }
 
-  Widget _themeBanner() => ValueListenableBuilder<StationTheme>(
-      valueListenable: themeChoice,
-      builder: (_, choice, __) => AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          child: SizedBox.expand(
-              key: ValueKey(choice), child: Scenery(choice: choice))));
+  Widget _themeBanner({bool landscape = false}) =>
+      ValueListenableBuilder<StationTheme>(
+          valueListenable: themeChoice,
+          builder: (_, choice, __) => AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              child: SizedBox.expand(
+                  key: ValueKey(choice),
+                  child: Scenery(
+                      choice: !landscape
+                          ? choice
+                          : switch (choice) {
+                              StationTheme.pearl => StationTheme.snow,
+                              StationTheme.sage => StationTheme.forest,
+                              StationTheme.petal => StationTheme.sakura,
+                              StationTheme.linen => StationTheme.amber,
+                              _ => choice
+                            }))));
   Widget discover() {
     final games = search.kind == 'Games';
     final feed = exploreFeed((search: search, genre: genre));
@@ -976,56 +946,46 @@ class _TrackerState extends ConsumerState<Tracker> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(22),
                     child: SizedBox(
-                        height: 116,
+                        height: 148,
                         child: Stack(fit: StackFit.expand, children: [
                           _themeBanner(),
                           const DecoratedBox(
                               decoration: BoxDecoration(
                                   gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
                                       colors: [
-                                Colors.transparent,
-                                Colors.black87
+                                Color(0x99070922),
+                                Color(0x20070922)
                               ]))),
-                          Positioned(
-                              bottom: 8,
-                              left: 16,
-                              right: 8,
-                              child: Row(children: [
-                                const Expanded(
-                                    child: Text('Explore', style: railTitle)),
-                                IconButton.filledTonal(
-                                    tooltip: 'Add a title',
-                                    onPressed: () => edit(),
-                                    icon: const Icon(Icons.add))
+                          Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(children: [
+                                Row(children: [
+                                  Expanded(
+                                      child: Text('Explore',
+                                          style: railTitle.copyWith(
+                                              color: Colors.white))),
+                                  IconButton.filledTonal(
+                                      tooltip: 'Add a title',
+                                      onPressed: () => edit(),
+                                      icon: const Icon(Icons.add))
+                                ]),
+                                const Spacer(),
+                                field(query, 'Search titles', () {
+                                  genre = null;
+                                  find();
+                                })
                               ]))
                         ]))),
-                gap,
-                field(query, 'Search titles', () {
+                const SizedBox(height: 10),
+                tabs(['All', ...kinds], search.kind, (k) {
                   genre = null;
-                  find();
+                  find(kind: k);
                 }),
-                const SizedBox(height: 6),
-                tabs(
-                  [
-                    'All',
-                    'Anime',
-                    'Manga',
-                    'Games',
-                    ...kinds.where(
-                      (k) => !['Anime', 'Manga', 'Games'].contains(k),
-                    ),
-                  ],
-                  search.kind,
-                  (k) {
-                    genre = null;
-                    find(kind: k);
-                  },
-                ),
-                space,
+                gap,
                 Row(
                   children: [
                     Expanded(
@@ -1063,54 +1023,49 @@ class _TrackerState extends ConsumerState<Tracker> {
                     ),
                   ),
                   space,
-                  const Text('Genres', style: heading),
+                  const Text('Anime by genre', style: heading),
                   const SizedBox(height: 10),
-                  for (final pair in [
-                    [
-                      ('Action', Icons.bolt_outlined),
-                      ('Fantasy', Icons.castle_outlined),
-                    ],
-                    [
-                      ('Romance', Icons.favorite_border),
-                      ('Mystery', Icons.search),
-                    ],
-                  ])
-                    Row(
-                      children: [
-                        for (final g in pair)
-                          Expanded(
-                            child: Card(
-                              color: Theme.of(context).colorScheme.surface,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () {
-                                  query.clear();
-                                  genre = g.$1;
-                                  find(kind: 'Anime');
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 18,
-                                    horizontal: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        g.$2,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(child: Text(g.$1)),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                  SizedBox(
+                      height: 68,
+                      child:
+                          ListView(scrollDirection: Axis.horizontal, children: [
+                        for (final item in [
+                          ('Action', Icons.bolt_outlined),
+                          ('Fantasy', Icons.castle_outlined),
+                          ('Romance', Icons.favorite_border),
+                          ('Mystery', Icons.search),
+                          ('Comedy', Icons.sentiment_satisfied_alt),
+                          ('Sports', Icons.sports_soccer)
+                        ])
+                          Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: Material(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .primaryContainer
+                                      .withAlpha(128),
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: InkWell(
+                                      borderRadius: BorderRadius.circular(16),
+                                      onTap: () {
+                                        query.clear();
+                                        genre = item.$1;
+                                        find(kind: 'Anime');
+                                      },
+                                      child: SizedBox(
+                                          width: 104,
+                                          child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Icon(item.$2,
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .primary),
+                                                const SizedBox(height: 4),
+                                                Text(item.$1)
+                                              ])))))
+                      ])),
                   space,
                   const Text('More to explore', style: heading),
                 ],
@@ -1118,7 +1073,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                   search.kind == 'All'
                       ? 'Kitsu · Cinemeta · Steam · TVmaze • CC BY-SA'
                       : 'Catalog by ${providerName(search.kind)}',
-                  style: const TextStyle(color: soft, fontSize: 11),
+                  style: TextStyle(color: secondary, fontSize: 11),
                 ),
                 gap,
               ],
@@ -1210,9 +1165,9 @@ class _TrackerState extends ConsumerState<Tracker> {
                               t.metadata,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: muted,
+                                color: secondary,
                               ),
                             ),
                           ],
@@ -1296,7 +1251,11 @@ class _TrackerState extends ConsumerState<Tracker> {
       padding: const EdgeInsets.all(16),
       itemCount: shown.length + 1,
       itemBuilder: (_, i) {
-        if (i > 0) return rowFor(shown[i - 1]);
+        if (i > 0)
+          return Column(children: [
+            if (i > 1) const Divider(height: 1),
+            rowFor(shown[i - 1])
+          ]);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1315,23 +1274,40 @@ class _TrackerState extends ConsumerState<Tracker> {
                 ),
               ],
             ),
-            tabs(
-              [
-                'All',
-                'In progress',
-                'Completed',
-                'Favorites',
-                'Watching',
-                'Reading',
-                'Playing',
-                'Planned',
-                'Repeating',
-                'Paused',
-                'Dropped',
-              ],
-              filter,
-              (v) => setState(() => filter = v),
-            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              for (final stat in [
+                ('All', entries.length),
+                ('In progress', entries.where((e) => e.inProgress).length),
+                (
+                  'Completed',
+                  entries.where((e) => e.status == 'Completed').length
+                )
+              ])
+                Expanded(
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: Material(
+                            color: filter == stat.$1
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainer,
+                            borderRadius: BorderRadius.circular(16),
+                            child: InkWell(
+                                borderRadius: BorderRadius.circular(16),
+                                onTap: () => setState(() => filter = stat.$1),
+                                child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 12, horizontal: 3),
+                                    child: Column(children: [
+                                      Text('${stat.$2}', style: heading),
+                                      FittedBox(
+                                          child: Text(stat.$1,
+                                              style: const TextStyle(
+                                                  fontSize: 12)))
+                                    ]))))))
+            ]),
             gap,
             Row(
               children: [
@@ -1353,12 +1329,38 @@ class _TrackerState extends ConsumerState<Tracker> {
                             category != 'All formats' ||
                             sort != 'Recent'
                         ? Theme.of(context).colorScheme.primary
-                        : soft,
+                        : secondary,
                   ),
                 ),
               ],
             ),
             gap,
+            tabs([
+              'Favorites',
+              'Planned',
+              'Watching',
+              'Reading',
+              'Playing',
+              'Paused',
+              'Repeating',
+              'Dropped',
+            ], filter, (v) => setState(() => filter = v == filter ? 'All' : v)),
+            if (category != 'All formats' || group != null || sort != 'Recent')
+              Wrap(spacing: 6, children: [
+                if (category != 'All formats')
+                  InputChip(
+                      label: Text(category),
+                      onDeleted: () =>
+                          setState(() => category = 'All formats')),
+                if (group != null)
+                  InputChip(
+                      label: Text(group!),
+                      onDeleted: () => setState(() => group = null)),
+                if (sort != 'Recent')
+                  InputChip(
+                      label: Text(sort),
+                      onDeleted: () => setState(() => sort = 'Recent'))
+              ]),
             if (showFilters) ...[
               DropdownButtonFormField<String>(
                 initialValue: sort,
@@ -1411,12 +1413,12 @@ class _TrackerState extends ConsumerState<Tracker> {
                 entries.isEmpty
                     ? 'Add your first title in Explore.'
                     : 'No matching titles.',
-                style: const TextStyle(color: soft),
+                style: TextStyle(color: secondary),
               ),
             if (shown.isNotEmpty)
               Text(
-                '${shown.length} titles · Hold a title to toggle favorite',
-                style: const TextStyle(color: soft, fontSize: 12),
+                '${shown.length} of ${entries.length} titles',
+                style: TextStyle(color: secondary, fontSize: 12),
               ),
           ],
         );
@@ -1518,6 +1520,22 @@ class _TrackerState extends ConsumerState<Tracker> {
             Positioned.fill(
               child: BannerPicture(shelf.owner, key: bannerKey),
             ),
+            if (Theme.of(context).brightness == Brightness.light)
+              Positioned.fill(
+                  child: IgnorePointer(
+                      child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                    Colors.transparent,
+                    Theme.of(context).scaffoldBackgroundColor
+                  ],
+                                  stops: const [
+                    .48,
+                    .91
+                  ]))))),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 14, 6),
               child: Column(
@@ -1531,6 +1549,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                         child: Text(
                           'Profile',
                           style: TextStyle(
+                            color: Colors.white,
                             letterSpacing: .3,
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
@@ -1592,7 +1611,7 @@ class _TrackerState extends ConsumerState<Tracker> {
               gap,
               Ticket(stats),
               gap,
-              const EverestCard(),
+              EverestCard(journey),
               space,
               WeekRoute(entries, openActivity, detailed: true),
               gap,
@@ -1704,5 +1723,84 @@ class _TrackerState extends ConsumerState<Tracker> {
         ),
       ],
     );
+  }
+}
+
+class _TabMotion extends StatefulWidget {
+  final int index;
+  final List<Widget Function()> children;
+  const _TabMotion({required this.index, required this.children});
+  @override
+  State<_TabMotion> createState() => _TabMotionState();
+}
+
+class _TabMotionState extends State<_TabMotion>
+    with SingleTickerProviderStateMixin {
+  late final motion = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 310), value: 1)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed && mounted && previous != null)
+        setState(() => previous = null);
+    });
+  int? previous;
+  @override
+  void didUpdateWidget(_TabMotion old) {
+    super.didUpdateWidget(old);
+    if (widget.index == old.index) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      previous = null;
+      motion.value = 1;
+    } else {
+      previous = old.index;
+      motion.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+          child: Stack(fit: StackFit.expand, children: [
+        for (int i = 0; i < widget.children.length; i++) pane(i)
+      ]));
+  Widget pane(int i) {
+    final selected = i == widget.index;
+    final visible = selected || previous == i;
+    return Offstage(
+        offstage: !visible,
+        child: TickerMode(
+            enabled: visible,
+            child: IgnorePointer(
+                ignoring: !selected,
+                child: ExcludeSemantics(
+                    excluding: !selected,
+                    child: AnimatedBuilder(
+                        animation: motion,
+                        child: i == 1 && !visible
+                            ? const SizedBox.shrink()
+                            : widget.children[i](),
+                        builder: (_, child) {
+                          final t = motion.value;
+                          if (!visible || t == 1) return child!;
+                          final fade = selected
+                              ? const Interval(.14, .85, curve: Curves.easeOut)
+                                  .transform(t)
+                              : 1 -
+                                  const Interval(0, .47, curve: Curves.easeIn)
+                                      .transform(t);
+                          final travel = selected
+                              ? 1 - Curves.easeOutCubic.transform(t)
+                              : Curves.easeIn.transform(t);
+                          return Opacity(
+                              opacity: fade,
+                              child: Transform.translate(
+                                  offset:
+                                      Offset(0, (selected ? 20 : -16) * travel),
+                                  child: child));
+                        })))));
   }
 }

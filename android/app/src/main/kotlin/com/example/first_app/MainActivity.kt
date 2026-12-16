@@ -7,6 +7,10 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var deck: MusicDeck? = null
+    override fun onStart(){super.onStart();deck?.visible(true)}
+    override fun onStop(){deck?.visible(false);super.onStop()}
+    override fun onDestroy(){deck?.dispose();deck=null;super.onDestroy()}
     private val requestPhoto = 4732
     private val requestBanner = 4734
     private val requestList = 4735
@@ -76,6 +80,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        deck=MusicDeck(this,flutterEngine.dartExecutor.binaryMessenger)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "yumehub/player", StationPlayerFactory(this, flutterEngine.dartExecutor.binaryMessenger)
         )
@@ -209,6 +214,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if(requestCode==4840){deck?.picked(if(resultCode==Activity.RESULT_OK)data else null);return}
         if (requestCode == requestPhoto || requestCode == requestBanner || requestCode == requestList) {
             val result = photoResult ?: return
             photoResult = null

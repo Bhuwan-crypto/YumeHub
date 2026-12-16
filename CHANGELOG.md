@@ -62,3 +62,69 @@ Flutter analysis of lib and test passed. Android release Flutter assets and all 
 ## Classic · 14 December 2026
 Restored the original Home, Explore, Watching List and railway Profile. Home retains Airing & ongoing and its detail pages. Settings keeps the theme previews, library tools, sync and About Developer. Tap the account row to edit a private profile. The banner control is back on Profile.
 Flutter analysis passed. Owner to review the updated navigation on Pixel 7.
+
+## YumeMusic tab playback - 15 December 2026
+
+The Tabs button returns to navigation and keeps one visible YouTube player mounted. A movable video sits above a slim control bar. Explicit hide pauses playback. Flutter analysis passed. Nine focused checks passed including the dock at widths 360 and 800. The combined run had 39 passes and four existing login and offline library failures. Installed the signed build on Pixel 7. Next check live continuity and regional video availability.
+
+## Everest Journey - 15 December 2026
+Home and Profile now open a six-stop map. The first milestone includes offline practice and a Supabase daily quiz with a three-win weekly challenge. Defaults are 100 XP per level, 25 per correct answer and 150 for the weekly bonus. Only server results count.
+Flutter analysis passed. Three route and level tests passed at 320 and 800 logical pixels. Local PostgreSQL tests covered permissions, answer validation, one attempt per day, account isolation and weekly idempotence. Verified the practice view on Pixel 7.
+Pending production migration 202612150001_everest.sql and authenticated verification. Next add trusted library activity events and equipable cosmetics. Never award XP from client edits alone.
+
+## Reader and discovery update - 15 December 2026
+Everest Journey now lives only in Profile. Login has a smaller banner and grouped actions. Explore combines search with the theme banner. My List has count shortcuts, visible filters and higher contrast increments.
+YumeRead adds MangaDex and MangaKatana, chapter selection, account-scoped local bookmarks, page resume, vertical and bidirectional reading, and manual tracking. External catalog availability varies. Only use content you have rights to access.
+YumeAI ranks catalog titles on the device with TF-IDF, mood suggestions, local chat history and opt-in library context. It uses structured recommendations. General-purpose generative chat remains pending.
+Analysis passed. Forty tests passed including all seven new tests. Four earlier login and library flow failures remain. Live provider samples passed parser checks and first-page image probes. Next verify chapter continuity across source changes and revisit existing end-to-end fixture assumptions.
+
+## Everest tracking and YumeAI knowledge
+Replaced quizzes with library progress. Saved device progress projects XP immediately. Only the private everest_tracking RPC can confirm awards from the authenticated user's synced library. Each title ID has separate high-water marks for units and completion. Episodes count up to 1,000 and chapters up to 2,000 per title. Server credit is limited to 3,000 XP per UTC day. Refresh on later days for remaining eligible XP. The library is self-reported, so these checks cannot prove playback.
+YumeAI now supports title and character searches, contextual questions, local release-year ordering and opt-in list statistics. It does not send library records to a language model.
+Analysis passed. 42 tests passed. Four older library and login flows still fail. Local PostgreSQL tests passed for owner isolation, grants, quiz retirement and repeat submissions. Production deployment still needs authenticated CLI access and live verification.
+
+## Watch browsing, Home, reading shortcuts and Everest achievements
+Home uses a themed poster banner with a separate edit action. Watch opens to search and the catalog with runtime filters by episode count, sorting, list/grid layouts, resume cards and bookmarks. YumeRead retains its layout. Long press a series for tracking and server lookup, tap Resume to reopen a page, tap chapter count to search, and filter the Library from its search field.
+Everest levels cost 150 XP initially and 5 more per level, reaching the Summit at 39,105 XP. Six shields show local milestones and permanent server awards. The badge migration preserves prior confirmed checkpoints. Live deployment still requires authenticated access. No production migration was applied.
+Verified 19 focused tests, Flutter analysis, local database migration checks and Android emulator installation. Next verify badge sync against a signed-in Supabase deployment.
+
+## Everest Journey visual refresh
+The map and lower Achievements section share a single badge detail view. Removed the duplicate trophy shortcut, combined level and XP progress, and made rules and history expandable. Reached checkpoints use gold medals with a short, reduced-motion-aware shine. Other camps use muted metal previews. Progression and sync logic are unchanged.
+Flutter analysis and five focused tests passed, including the 320 and 800 pixel layouts, camp details and expanded guidance. Cloud verification still depends on the existing badge migration.
+
+## Home scenery
+Home now uses uninterrupted theme scenery without a separate poster or floating edit button. Tap the progress row or long press the banner to edit. Title and empty-state actions remain available. All six focused widget tests passed and Flutter analysis found no issues.
+
+## YumeAI station guide
+Added themed chat prompts, local recommendations with reasons and episode limits, multi-turn title selection and an opt-in finishing suggestion. Only catalog lookups need the network. Analysis clean, 16 focused tests passed. Full suite 52 passed with four existing failures in login and library flow to investigate separately.
+
+## YumeAI and YumeMusic · 2026-12-16
+Optional Gemini 3.1 Flash-Lite streaming uses a user-owned key in secure device storage. Local mode remains available. Sharing up to 40 entries requires consent. Spotify search links open externally, with YouTube and phone playback still available separately.
+Analysis clean. 27 focused tests passed. Full run had 57 passes and the four previous login and library flow failures. Gradle setup failed so the signed test APK uses fresh Flutter AOT output and assets with the earlier native release. Verified signed-in Home, Music and AI settings on emulator. Live Gemini needs a personal key and native Spotify playback needs Spotify installed. Verify both on a configured device before release.
+
+## Fox launch and YumeAI
+Animated the Android launcher fox, changed tab motion to fade and lift, and moved personal API controls into Settings under YumeAI. Kept the account-scoped key and provider disclosure in setup. Analysis clean, 27 focused tests passed. Verified launch, tab navigation and online mode on emulator using rebuilt Flutter assets with the existing native Android release. Live replies were not retested.
+
+## YumeAI interface
+Removed the API configuration dialog and Settings entry. Kept existing per-account storage reads and chat API integration. No new keys can be entered through the app. Analysis clean and 27 focused tests passed. Installed rebuilt Flutter package over the previous Android release. Emulator showed Local mode, so online replies remain unverified.
+
+## White launch background
+Both native splash variants and Flutter startup use the current launcher fox on white. Removed the shadow. Flutter analysis passed. Verified cold launch and signed-in Home after restarting the emulator. The test APK combines new Flutter outputs with updated splash resources in the previous native build.
+
+## YumeAI server integration
+Signed-in clients probe the authenticated yume-ai Edge Function. The provider key stays in Supabase secrets. Guests and unavailable connections retain catalog mode. No local key is read. Local server checks and 28 focused tests passed, analysis clean. Full suite had 58 passes and four previous failures in login and library flow. The rebuilt APK runs on the emulator. Live deployment remains unverified because the project returned 404. Use tools/Deploy-YumeAI.cmd in a signed-in terminal, then check the refresh action in YumeAI.
+
+## Reader zoom
+Added zoom controls from 100% to 400%, pinch, double-tap and drag. Tap the percentage to restore normal scrolling. Analysis clean and three gesture tests passed. Full suite 61 passed with four prior login and library flow failures. Installed the signed test package on the emulator. YumeAI deployment still needs verification.
+
+## YumeAI chat header
+Moved online data-sharing details into the privacy policy. Retained opt-in My List confirmation. Verified Online state and clean header on emulator. Analysis clean, 61 tests passed with the four prior login and library flow failures.
+
+## YumeAI list switch
+Removed the extra confirmation dialog. Online Share My List is off by default and shares the limited snapshot with subsequent messages only when enabled. Verified toggle behavior in compact and wide widget tests. Analysis clean, 61 tests passed with four previous login and library flow failures. Installed on emulator.
+
+## Everest Journey themes
+The profile card, map, XP, camp badges and detail sheets follow the active palette. Earned medals retain their gold finish. Rose Quartz and Cedar Valley widget tests pass.
+
+## YumeAI response style
+The app requests direct replies without routine greetings, short recommendation lists and numbered instructions. Offline help now shows three examples. The request test covers list sharing on and off.

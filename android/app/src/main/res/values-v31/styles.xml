@@ -1,6 +1,6 @@
 <resources>
-    <style name="LaunchTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowSplashScreenBackground">#0B0B14</item>
+    <style name="LaunchTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">#FFFFFF</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/fox_padded</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>

@@ -1,6 +1,7 @@
+import 'yume_read.dart';
+import 'yume_ai.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../main.dart';
 import 'railway.dart';
 import 'station_media.dart';
 
@@ -10,8 +11,7 @@ enum Destination {
   watch('Watch', 'YumeWatch', Icons.play_circle_outline),
   read('Read', 'YumeRead', Icons.menu_book_outlined),
   music('Music', 'YumeMusic', Icons.headphones_outlined),
-  ai('YumeAI', 'YumeAI', Icons.auto_awesome_outlined),
-  everest('Everest', 'Everest Journey', Icons.landscape_outlined);
+  ai('YumeAI', 'YumeAI', Icons.auto_awesome_outlined);
 
   const Destination(this.label, this.title, this.icon);
   final String label, title;
@@ -27,8 +27,9 @@ enum Destination {
       return;
     }
     Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) =>
-            this == read ? SourceBrowser(watch: false) : FeaturePreview(this)));
+        builder: (_) => this == read
+            ? YumeRead(owner, tracking)
+            : YumeAI(owner, tracking)));
   }
 }
 
@@ -55,28 +56,31 @@ class YumeStation extends StatelessWidget {
         Row(children: [
           for (final item in Destination.values.take(4))
             Expanded(
-                child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => item.open(context, owner, tracking),
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Column(children: [
-                          if (item == Destination.watch ||
-                              item == Destination.read ||
-                              item == Destination.ai)
-                            CustomPaint(
-                                size: const Size(34, 28),
-                                painter: _StationIcon(item,
-                                    Theme.of(context).colorScheme.primary))
-                          else
-                            Icon(item.icon,
-                                color: Theme.of(context).colorScheme.primary,
-                                size: 28),
-                          const SizedBox(height: 4),
-                          Text(item.label,
-                              style: const TextStyle(
-                                  fontSize: 14, fontWeight: FontWeight.w500))
-                        ]))))
+                child: _PressFeedback(
+                    child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => item.open(context, owner, tracking),
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Column(children: [
+                              if (item == Destination.watch ||
+                                  item == Destination.read ||
+                                  item == Destination.ai)
+                                CustomPaint(
+                                    size: const Size(34, 28),
+                                    painter: _StationIcon(item,
+                                        Theme.of(context).colorScheme.primary))
+                              else
+                                Icon(item.icon,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                    size: 28),
+                              const SizedBox(height: 4),
+                              Text(item.label,
+                                  style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w500))
+                            ])))))
         ])
       ]);
 }
@@ -165,27 +169,6 @@ class _StationIcon extends CustomPainter {
   bool shouldRepaint(_StationIcon old) => old.item != item || old.ink != ink;
 }
 
-class EverestCard extends StatelessWidget {
-  const EverestCard({super.key});
-  @override
-  Widget build(BuildContext context) => Card(
-      clipBehavior: Clip.antiAlias,
-      margin: EdgeInsets.zero,
-      child: Stack(children: [
-        const Positioned.fill(child: Landscape()),
-        const Positioned.fill(child: ColoredBox(color: Color(0x55000000))),
-        ListTile(
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-            leading: const Icon(Icons.landscape_outlined, color: lilac),
-            title: const Text('Everest Journey',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: const Text('Preview'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Destination.everest.open(context))
-      ]));
-}
-
 class FeaturePreview extends StatelessWidget {
   final Destination item;
   const FeaturePreview(this.item, {super.key});
@@ -203,7 +186,7 @@ class FeaturePreview extends StatelessWidget {
           'Spoiler-free suggestions',
           'Library insights'
         ],
-      _ => ['Base Camp', 'Camp I', 'Camp II', 'Summit']
+      _ => <String>[]
     };
     return Scaffold(
         appBar: AppBar(title: Text(item.title)),
@@ -232,10 +215,7 @@ class FeaturePreview extends StatelessWidget {
                 ])
               ])),
           space,
-          Text(
-              item == Destination.everest
-                  ? 'Planned route'
-                  : 'Planned features',
+          Text('Planned features',
               style:
                   const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           space,
@@ -354,12 +334,12 @@ class SourceBrowser extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(16, 52, 16, 16),
                         child: Text(
                             watch ? 'Watch free anime' : 'Read free chapters',
-                            style: railTitle))
+                            style: railTitle.copyWith(color: Colors.white)))
                   ])),
               const SizedBox(height: 12),
               const Text(
                   'Opens the official provider in a browser or app. Free access varies by title and region. Some content requires a subscription.',
-                  style: TextStyle(color: soft, fontSize: 13)),
+                  style: TextStyle(fontSize: 13)),
               for (final group in groups.entries) ...[
                 space,
                 Text(group.key,
@@ -368,7 +348,7 @@ class SourceBrowser extends StatelessWidget {
                 const SizedBox(height: 8),
                 for (final source in group.value)
                   Card(
-                      color: panel,
+                      color: Theme.of(context).colorScheme.surface,
                       margin: const EdgeInsets.only(bottom: 7),
                       child: ListTile(
                           leading: Icon(
@@ -378,10 +358,34 @@ class SourceBrowser extends StatelessWidget {
                               color: lilac),
                           title: Text(source.title),
                           subtitle: Text(source.label,
-                              style: const TextStyle(color: soft)),
+                              style: TextStyle(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant)),
                           trailing: const Icon(Icons.open_in_new, size: 18),
                           onTap: () => open(context, source)))
               ]
             ])));
   }
+}
+
+class _PressFeedback extends StatefulWidget {
+  final Widget child;
+  const _PressFeedback({required this.child});
+  @override
+  State<_PressFeedback> createState() => _PressFeedbackState();
+}
+
+class _PressFeedbackState extends State<_PressFeedback> {
+  bool down = false;
+  @override
+  Widget build(BuildContext context) => Listener(
+      onPointerDown: (_) => setState(() => down = true),
+      onPointerUp: (_) => setState(() => down = false),
+      onPointerCancel: (_) => setState(() => down = false),
+      child: AnimatedScale(
+          scale: down && !MediaQuery.disableAnimationsOf(context) ? 0.94 : 1,
+          duration: Duration(milliseconds: down ? 90 : 180),
+          curve: Curves.easeOutCubic,
+          child: widget.child));
 }

@@ -91,6 +91,11 @@ private class StationPlayer(context: Context, private val activity: Activity,
                     view.onPause()
                     result.success(null)
                 }
+                "toggleMusic" -> {
+                    view.onResume()
+                    view.evaluateJavascript("window.toggleMusic && toggleMusic()",null)
+                    result.success(null)
+                }
                 "resume" -> {view.onResume();result.success(null)}
                 "status" -> when {
                     failed -> result.success("[0,0,-2]")
@@ -179,6 +184,7 @@ private class StationPlayer(context: Context, private val activity: Activity,
                   playerVars:{autoplay:${if (music) 1 else 0},playsinline:1,start:$seconds,origin:'$origin',controls:1,fs:1},
                   events:{onReady:()=>{ready=true},onError:()=>{broken=true}}})}
                 function stopMedia(){if(ready)p.pauseVideo()}
+                function toggleMusic(){if(!ready)return; if([1,3].includes(p.getPlayerState()))p.pauseVideo();else p.playVideo()}
                 function mediaStatus(){if(broken)return [0,0,-2];if(!ready)return [0,0,-1];
                   let s=p.getPlayerState();return [p.getCurrentTime()||0,p.getDuration()||0,s===0?4:s===-1?2:s]}
                 </script><script src="https://www.youtube.com/iframe_api"></script>"""

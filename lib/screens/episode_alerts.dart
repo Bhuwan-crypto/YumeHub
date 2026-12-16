@@ -111,7 +111,7 @@ class EpisodeInbox extends StatelessWidget {
                 child: ListView(padding: const EdgeInsets.all(16), children: [
               Card(
                   child: SwitchListTile(
-                      activeThumbColor: lilac,
+                      activeThumbColor: Theme.of(context).colorScheme.primary,
                       title: const Text('New episode alerts'),
                       subtitle: const Text(
                           'Check your list in the background about every 3 hours when online.'),
@@ -136,7 +136,7 @@ class EpisodeInbox extends StatelessWidget {
                         : alerts.refresh,
                     icon: const Icon(Icons.refresh))
               ]),
-              if (alerts.busy) const LinearProgressIndicator(color: lilac),
+              if (alerts.busy) const LinearProgressIndicator(),
               if (alerts.failed)
                 const Text(
                     'Could not check alerts on this device. Please retry.'),
@@ -144,7 +144,8 @@ class EpisodeInbox extends StatelessWidget {
                 const Text('Some schedules were unavailable. Try again later.'),
               if ((data['last'] ?? 0) > 0)
                 Text('Last check · ${stamp(data['last'])}',
-                    style: const TextStyle(color: soft)),
+                    style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
               if (items.isEmpty)
                 Padding(
                     padding: const EdgeInsets.symmetric(vertical: 32),
@@ -161,14 +162,16 @@ class EpisodeInbox extends StatelessWidget {
               for (final item in items)
                 ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading:
-                        const Icon(Icons.play_circle_outline, color: lilac),
+                    leading: Icon(Icons.play_circle_outline,
+                        color: Theme.of(context).colorScheme.primary),
                     title: Text(item['name']),
                     subtitle: Text("${item['episode']}\n${stamp(item['at'])}")),
               space,
               Text(
                   '${alerts.count} catalog titles · AniList and TVmaze (CC BY-SA). Schedule matches and release times may vary. Manual entries are excluded.',
-                  style: const TextStyle(color: soft, fontSize: 12))
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 12))
             ])));
       });
 }

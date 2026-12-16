@@ -85,10 +85,12 @@ class WatchingShelf extends StatelessWidget {
                                 Text(title.progressText(entry.progress),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                         fontSize: 13,
                                         height: 1.3,
-                                        color: Color(0xffe4deed))),
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant)),
                                 const SizedBox(height: 7),
                                 ClipRRect(
                                     borderRadius: BorderRadius.circular(8),
@@ -98,8 +100,10 @@ class WatchingShelf extends StatelessWidget {
                                         color: Theme.of(context)
                                             .colorScheme
                                             .primary,
-                                        backgroundColor:
-                                            const Color(0xff403b50),
+                                        backgroundColor: Theme.of(context)
+                                            .colorScheme
+                                            .primary
+                                            .withAlpha(35),
                                         semanticsLabel: title.name,
                                         semanticsValue:
                                             title.progressText(entry.progress)))

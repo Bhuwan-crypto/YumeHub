@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:url_launcher/url_launcher.dart';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:convert';
 import 'dart:math' as math;
@@ -9,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'themes.dart';
+import 'music_bar.dart';
+import '../services/music_catalog.dart';
 import '../services/watch_catalog.dart';
 import '../services/catalog.dart' show Entry, TitleInfo, lookup;
 import 'title_editor.dart' show Poster;
@@ -17,8 +20,8 @@ const _gap = SizedBox(height: 16);
 const _small = SizedBox(height: 8);
 const _bold =
     TextStyle(fontSize: 21, fontWeight: FontWeight.w800, letterSpacing: -.55);
-const _light = TextStyle(color: Colors.white70, fontSize: 13);
-const _hero = 'assets/images/watch_line.png';
+const _light = TextStyle(fontSize: 13);
+
 const _music = 'assets/images/window_seat.png';
 
 // The third-party Gogoanime adapter uses AniNeko's published episode markup.
@@ -101,10 +104,14 @@ Future<List<Uri>> _gogoServers(int anime, int ep) async {
 }
 
 class ClipItem {
-  final String id, name, author, group, cover, kitsu;
+  final String id, name, author, group, cover, kitsu, detail;
   final (int, int)? anime;
   const ClipItem(this.id, this.name, this.author,
-      {this.group = '', this.cover = '', this.kitsu = '', this.anime});
+      {this.detail = '',
+      this.group = '',
+      this.cover = '',
+      this.kitsu = '',
+      this.anime});
   List<String> get ids => anime == null
       ? [id]
       : List.generate(anime!.$2, (i) => 'ani:${anime!.$1}:${i + 1}:sub',
@@ -138,6 +145,19 @@ const _oldEpisodes = {
   '7kvMsFCPYyk': ['7kvMsFCPYyk']
 };
 
+final _catalogTracks = [
+  for (final row in jsonDecode(musicCatalogJson) as List)
+    ClipItem(
+        row[0],
+        row[0] == 'ZRtdQ81jPUQ' ? 'Idol (\u30a2\u30a4\u30c9\u30eb)' : row[1],
+        row[2],
+        group: row[3],
+        detail: row[4])
+];
+final _genreCounts = {
+  for (final genre in ['Anime', 'K-pop'])
+    genre: _catalogTracks.where((t) => t.group == genre).length
+};
 const _songs = [
   ClipItem('jfKfPfyJRdk', 'Lofi hip hop radio', 'Lofi Girl', group: 'Quiet'),
   ClipItem('Jn09UdSb3aA', 'The Best of Chopin', 'HALIDONMUSIC', group: 'Focus'),
@@ -193,6 +213,7 @@ Future<List<ClipItem>> _feed(String channel, bool music) async {
 // Only public video metadata and per-account player state are stored here.
 class _Library extends ChangeNotifier {
   final bool music;
+  bool spotify = true;
   final String owner;
   final WatchTracking? tracking;
   final links = <String, String>{};
@@ -215,6 +236,11 @@ class _Library extends ChangeNotifier {
   Future<void> load() async {
     for (final t in music ? _songs : _shows) {
       clips[t.id] = t;
+    }
+    if (music) {
+      for (final t in _catalogTracks) {
+        clips[t.id] = t;
+      }
     }
     prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(key);
@@ -266,11 +292,12 @@ class _Library extends ChangeNotifier {
         'Slow days': [_songs[1].id, _songs[4].id]
       });
     }
-    unawaited(refresh());
+    if (music) spotify = prefs.getBool('$key.spotify') ?? true;
+    if (!spotify) unawaited(refresh());
   }
 
   Future<void> refresh() async {
-    if (!music) return;
+    if (!music || spotify) return;
     await Future.wait(_channels.skip(2).map((channel) async {
       try {
         final rows = await _feed(channel, music);
@@ -333,8 +360,13 @@ class _Library extends ChangeNotifier {
 
 Widget _art(String id,
     {double width = double.infinity, double height = double.infinity}) {
-  Widget fallback() =>
-      Image.asset(_hero, width: width, height: height, fit: BoxFit.cover);
+  Widget fallback() => SizedBox(
+      width: width,
+      height: height,
+      child: const ColoredBox(
+          color: Color(0xff252840),
+          child: Center(
+              child: Icon(Icons.movie_outlined, color: Colors.white54))));
   return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: id.startsWith('https://cdn.myanimelist.net/')
@@ -423,6 +455,7 @@ void _open(BuildContext c, _Library db, ClipItem t, {List<String>? mix}) {
       ..addAll(mix.where((v) => v != t.id));
     db.commit();
   }
+  musicDeck.stop();
   if (db.music) {
     _playMusic(c, db, t);
     return;
@@ -578,15 +611,24 @@ class _ChooseTitleState extends State<_ChooseTitle> {
 }
 
 _Library? _audio;
+ModalRoute<dynamic>? _stationRoute;
 OverlayEntry? _floating;
+GlobalKey<_NowState>? _musicKey;
+void stationTabChanged() {
+  final state = _musicKey?.currentState;
+  if (state != null && state.mounted) unawaited(state.onTabLeave());
+}
+
 void _stopPlayer() {
   final old = _floating;
   _floating = null;
+  _musicKey = null;
   old?.remove();
   old?.dispose();
 }
 
 void closeStationMusic(String owner) {
+  musicDeck.stop(clear: true);
   if (_audio?.owner != owner) return;
   _stopPlayer();
   final old = _audio;
@@ -599,7 +641,8 @@ void closeStationMusic(String owner) {
 void _playMusic(BuildContext c, _Library db, ClipItem t) {
   _stopPlayer();
   final overlay = Overlay.of(c, rootOverlay: true);
-  final key = UniqueKey();
+  final key = GlobalKey<_NowState>();
+  _musicKey = key;
   final entry =
       OverlayEntry(maintainState: true, builder: (_) => _Now(db, t, key: key));
   _floating = entry;
@@ -623,9 +666,39 @@ class _StationMediaState extends State<StationMedia> {
       : _Library(widget.owner, false, widget.tracking);
   late final ready = db.ready;
   int mood = 2, tab = 0, shown = 24;
+  final watchSearch = TextEditingController();
+  final songSearch = TextEditingController();
+  Future<void> spotifySearch(String text) async {
+    final term = text.trim();
+    if (term.isEmpty) return;
+    final link = Uri(
+        scheme: 'https',
+        host: 'open.spotify.com',
+        pathSegments: ['search', term]);
+    try {
+      final opened =
+          await launchUrl(link, mode: LaunchMode.externalApplication);
+      if (opened) return;
+    } catch (_) {}
+    if (mounted)
+      _message(context, 'Unable to open Spotify. Check your app or browser.');
+  }
+
+  int lengthFilter = 0;
+  String watchOrder = 'Default';
+  bool watchRows = false;
   @override
   void dispose() {
-    if (!music) db.dispose();
+    songSearch.dispose();
+    watchSearch.dispose();
+    if (!music) {
+      db.dispose();
+    } else {
+      _stationRoute = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        stationTabChanged();
+      });
+    }
     super.dispose();
   }
 
@@ -645,6 +718,7 @@ class _StationMediaState extends State<StationMedia> {
       context, MaterialPageRoute(builder: (_) => _Playlist(db, name)));
   @override
   Widget build(BuildContext context) {
+    if (music) _stationRoute = ModalRoute.of(context);
     final ink = Theme.of(context).colorScheme.primary;
     return Scaffold(
         appBar: AppBar(
@@ -658,19 +732,26 @@ class _StationMediaState extends State<StationMedia> {
                   size: 30,
                   color: ink),
               const SizedBox(width: 8),
-              Text(music ? 'YumeMusic' : 'YumeWatch', style: _bold)
+              Flexible(
+                  child: Text(music ? 'YumeMusic' : 'YumeWatch',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _bold))
             ]),
             actions: [
-              IconButton(
-                  tooltip: 'Search',
-                  icon: const Icon(Icons.search),
-                  onPressed: () async {
-                    await ready;
-                    if (context.mounted)
-                      Navigator.push(context,
-                          MaterialPageRoute(builder: (_) => _Search(db)));
-                  })
+              if (music && !db.spotify)
+                IconButton(
+                    tooltip: 'Search',
+                    icon: const Icon(Icons.search),
+                    onPressed: () async {
+                      await ready;
+                      if (context.mounted)
+                        Navigator.push(context,
+                            MaterialPageRoute(builder: (_) => _Search(db)));
+                    })
             ]),
+        bottomNavigationBar:
+            music ? const SafeArea(top: false, child: MusicBar()) : null,
         body: SafeArea(
             child: FutureBuilder<void>(
                 future: ready,
@@ -699,156 +780,365 @@ class _StationMediaState extends State<StationMedia> {
   }
 
   List<Widget> watchBody() {
-    final ink = Theme.of(context).colorScheme.primary;
-    final available = db.clips.values.toList();
+    final c = Theme.of(context).colorScheme;
+    final query = watchSearch.text.trim().toLowerCase();
     final resume = db
         .from(db.recent)
         .where((t) => !db.watched.contains(t.ids[db.index(t)]))
         .toList();
-    final featured = resume.firstOrNull ?? available.first;
-    final list = tab == 2
-        ? db.from(db.saved)
-        : tab == 1
-            ? available.where((v) => db.tracked(v) != null).toList()
-            : available;
+    final source = tab == 2 ? db.from(db.saved) : db.clips.values;
+    final list = source.where((t) {
+      if (tab == 1 && db.tracked(t) == null) return false;
+      if (query.isNotEmpty &&
+          !('${t.name} ${t.group} ${t.author}'.toLowerCase().contains(query)))
+        return false;
+      final episodes = t.anime?.$2 ?? 0;
+      return lengthFilter == 0 ||
+          (lengthFilter == 1
+              ? episodes <= 13
+              : lengthFilter == 2
+                  ? episodes > 13 && episodes <= 26
+                  : episodes > 26);
+    }).toList();
+    if (watchOrder == 'A–Z')
+      list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    if (watchOrder == 'Newest')
+      list.sort((a, b) => b.author.compareTo(a.author));
+    if (watchOrder == 'Shortest')
+      list.sort((a, b) => (a.anime?.$2 ?? 0).compareTo(b.anime?.$2 ?? 0));
+    void reset() {
+      shown = 24;
+    }
+
+    Widget saveButton(ClipItem t) {
+      final saved = db.saved.contains(t.id);
+      return IconButton(
+          tooltip: saved ? 'Remove bookmark' : 'Save for later',
+          onPressed: () => db.toggle(t.id),
+          icon: Icon(
+              saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded));
+    }
+
+    Widget trackButton(ClipItem t) {
+      final added = db.tracked(t) != null;
+      return IconButton.filled(
+          tooltip: added ? 'Edit progress' : 'Add to My List',
+          style: IconButton.styleFrom(
+              backgroundColor: const Color(0xd9101422),
+              foregroundColor: Colors.white,
+              minimumSize: const Size(32, 32),
+              padding: const EdgeInsets.all(6),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+          onPressed: () => db.manage(context, t),
+          icon:
+              Icon(added ? Icons.check_rounded : Icons.add_rounded, size: 20));
+    }
+
+    void play(ClipItem t) {
+      FocusScope.of(context).unfocus();
+      _open(context, db, t);
+    }
+
     return [
-      Row(children: [
-        for (final (i, s) in ['Discover', 'Tracking', 'Saved'].indexed)
-          Expanded(
-              child: InkWell(
-                  onTap: () => setState(() => tab = i),
-                  child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          border: Border(
-                              bottom: BorderSide(
-                                  color: i == tab ? ink : Colors.white12,
-                                  width: i == tab ? 3 : 1))),
-                      child: Text(s,
-                          style: TextStyle(
-                              fontWeight: i == tab
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                              color: i == tab ? ink : Colors.white70)))))
-      ]),
-      _gap,
-      if (tab == 0) ...[
-        _Cover(
-            art: _hero,
-            title: featured.name,
-            caption: episodeLabel(featured, db.index(featured)),
-            resume: resume.isNotEmpty,
-            play: () => _open(context, db, featured)),
-        if (db.tracking != null)
-          OutlinedButton.icon(
-              onPressed: () => db.manage(context, featured),
-              icon: const Icon(Icons.playlist_add),
-              label: Text(db.tracked(featured) == null
-                  ? 'Add to My List'
-                  : 'Edit progress')),
+      Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+              color: c.surfaceContainerHighest.withAlpha(165),
+              borderRadius: BorderRadius.circular(16)),
+          child: Row(children: [
+            for (final (i, label) in ['Discover', 'Tracking', 'Saved'].indexed)
+              Expanded(
+                  child: Semantics(
+                      selected: i == tab,
+                      button: true,
+                      child: InkWell(
+                          borderRadius: BorderRadius.circular(13),
+                          onTap: () => setState(() {
+                                tab = i;
+                                watchSearch.clear();
+                                lengthFilter = 0;
+                                reset();
+                                FocusScope.of(context).unfocus();
+                              }),
+                          child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 11, horizontal: 3),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                  color:
+                                      tab == i ? c.surface : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(13),
+                                  boxShadow: tab == i
+                                      ? const [
+                                          BoxShadow(
+                                              color: Color(0x11000000),
+                                              blurRadius: 6,
+                                              offset: Offset(0, 2))
+                                        ]
+                                      : null),
+                              child: FittedBox(
+                                  child: Text(label,
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700,
+                                          color: tab == i
+                                              ? c.primary
+                                              : c.onSurfaceVariant)))))))
+          ])),
+      const SizedBox(height: 14),
+      TextField(
+          controller: watchSearch,
+          onChanged: (_) => setState(reset),
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: c.surfaceContainer,
+              hintText: 'Search anime',
+              prefixIcon: const Icon(Icons.search_rounded),
+              suffixIcon: query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(() {
+                            watchSearch.clear();
+                            reset();
+                          }),
+                      icon: const Icon(Icons.close_rounded)),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none))),
+      if (tab == 0 && resume.isNotEmpty && query.isEmpty) ...[
         _title('Continue watching'),
-        if (resume.isEmpty)
-          const Text('Start an episode to pick up where you left off.',
-              style: _light)
-        else
-          SizedBox(
-              height: 164,
-              child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: resume.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (_, i) {
-                    final t = resume[i], id = t.ids[db.index(t)];
-                    final duration = db.lengths[id] ?? 0;
-                    return InkWell(
-                        onTap: () => _open(context, db, t),
-                        child: SizedBox(
-                            width: 175,
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  _art(t.cover, height: 94),
-                                  LinearProgressIndicator(
-                                      value: duration == 0
-                                          ? 0
-                                          : ((db.progress[id] ?? 0) / duration)
-                                              .clamp(0, 1)),
-                                  _small,
-                                  Text(t.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold)),
-                                  Text(episodeLabel(t, db.index(t)),
-                                      style: _light,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis)
-                                ])));
-                  })),
-        _gap
+        SizedBox(
+            height: 112,
+            child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: resume.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final t = resume[i], id = t.ids[db.index(t)];
+                  final duration = db.lengths[id] ?? 0;
+                  return SizedBox(
+                      width:
+                          math.min(MediaQuery.sizeOf(context).width - 46, 330),
+                      child: Material(
+                          color: c.surfaceContainer,
+                          borderRadius: BorderRadius.circular(18),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                              onTap: () => play(t),
+                              child: Row(children: [
+                                Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child:
+                                        _art(t.cover, width: 68, height: 96)),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                      Text(t.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 15)),
+                                      const SizedBox(height: 5),
+                                      Text(episodeLabel(t, db.index(t)),
+                                          style: _light,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis),
+                                      if (duration > 0) ...[
+                                        _small,
+                                        LinearProgressIndicator(
+                                            value: ((db.progress[id] ?? 0) /
+                                                    duration)
+                                                .clamp(0.0, 1.0),
+                                            borderRadius:
+                                                BorderRadius.circular(5))
+                                      ]
+                                    ])),
+                                Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12),
+                                    child: Icon(Icons.play_circle_fill_rounded,
+                                        size: 36, color: c.primary))
+                              ]))));
+                }))
       ],
-      _title(
-          tab == 2
-              ? 'Saved'
-              : tab == 1
-                  ? 'In My List'
-                  : 'Anime library',
-          action: Text('${list.length} titles',
-              style: TextStyle(fontSize: 11, color: Colors.white60))),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(
+            child: Text(
+                query.isNotEmpty
+                    ? 'Results'
+                    : ['Anime library', 'In My List', 'Saved anime'][tab],
+                style: _bold)),
+        PopupMenuButton<String>(
+            tooltip: 'Sort anime',
+            initialValue: watchOrder,
+            onSelected: (v) => setState(() {
+                  watchOrder = v;
+                  reset();
+                }),
+            icon: const Icon(Icons.sort_rounded),
+            itemBuilder: (_) => [
+                  for (final s in ['Default', 'Newest', 'A–Z', 'Shortest'])
+                    PopupMenuItem(value: s, child: Text(s))
+                ]),
+        IconButton(
+            tooltip: watchRows ? 'Grid view' : 'List view',
+            icon: Icon(
+                watchRows ? Icons.grid_view_rounded : Icons.view_list_rounded),
+            onPressed: () => setState(() => watchRows = !watchRows))
+      ]),
+      SizedBox(
+          height: 42,
+          child: ListView(scrollDirection: Axis.horizontal, children: [
+            for (final (i, name)
+                in ['All', '1–13 eps', '14–26 eps', '27+ eps'].indexed)
+              Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      showCheckmark: false,
+                      selected: lengthFilter == i,
+                      onSelected: (_) => setState(() {
+                            lengthFilter = i;
+                            reset();
+                          }),
+                      label: Text(name, style: const TextStyle(fontSize: 12))))
+          ])),
+      const SizedBox(height: 9),
+      Text(
+          '${list.length} titles${watchOrder == "Default" ? "" : "  ·  $watchOrder"}',
+          style: TextStyle(color: c.onSurfaceVariant, fontSize: 12)),
+      const SizedBox(height: 12),
       if (list.isEmpty)
-        Text(tab == 1
-            ? 'Tap Add to My List on a title to track it here.'
-            : 'Bookmark a show in the player to save it here.'),
-      GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: math.min(shown, list.length),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 160,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 14,
-              childAspectRatio: .59),
-          itemBuilder: (_, i) {
-            final t = list[i];
-            return InkWell(
-                onTap: () => _open(context, db, t),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                          child: Stack(fit: StackFit.expand, children: [
-                        _art(t.cover.isEmpty ? t.id : t.cover),
-                        if (db.tracking != null)
-                          Positioned(
-                              right: 3,
-                              top: 3,
-                              child: IconButton.filled(
-                                  tooltip: db.tracked(t) == null
-                                      ? 'Add to My List'
-                                      : 'Edit progress',
-                                  onPressed: () => db.manage(context, t),
-                                  icon: Icon(db.tracked(t) == null
-                                      ? Icons.add
-                                      : Icons.check)))
-                      ])),
-                      const SizedBox(height: 4),
-                      Text(t.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 13)),
-                      Text(t.author,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              fontSize: 11, color: Colors.white60))
-                    ]));
-          }),
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 18),
+            child: Column(children: [
+              Icon(Icons.video_library_outlined, size: 36, color: c.primary),
+              _small,
+              Text(
+                  query.isNotEmpty || lengthFilter != 0
+                      ? 'No matching titles.'
+                      : tab == 1
+                          ? 'Use + on any anime to track it here.'
+                          : 'Hold a poster to save it here.',
+                  textAlign: TextAlign.center),
+              TextButton(
+                  onPressed: () => setState(() {
+                        watchSearch.clear();
+                        lengthFilter = 0;
+                        tab = 0;
+                        reset();
+                      }),
+                  child: const Text('Browse all anime'))
+            ]))
+      else if (watchRows) ...[
+        for (final t in list.take(shown))
+          ListTile(
+              contentPadding: const EdgeInsets.symmetric(vertical: 5),
+              onTap: () => play(t),
+              leading: _art(t.cover, width: 46, height: 62),
+              title: Text(t.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w700)),
+              subtitle: Text(t.author, style: const TextStyle(fontSize: 11)),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                saveButton(t),
+                if (db.tracking != null) trackButton(t)
+              ]))
+      ] else
+        LayoutBuilder(builder: (_, box) {
+          final columns = (box.maxWidth / 108).floor().clamp(2, 5);
+          final width = (box.maxWidth - (columns - 1) * 11) / columns;
+          return GridView.builder(
+              shrinkWrap: true,
+              primary: false,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: math.min(shown, list.length),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 11,
+                  mainAxisSpacing: 14,
+                  mainAxisExtent: width * 1.39 + 66),
+              itemBuilder: (_, i) {
+                final t = list[i];
+                final saved = db.saved.contains(t.id);
+                return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => play(t),
+                    onLongPress: () {
+                      db.toggle(t.id);
+                      _message(context,
+                          saved ? 'Bookmark removed' : 'Saved for later');
+                    },
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                              height: width * 1.39,
+                              child: Stack(fit: StackFit.expand, children: [
+                                _art(t.cover),
+                                if (db.tracking != null)
+                                  Positioned(
+                                      right: 5, top: 5, child: trackButton(t)),
+                                if (saved)
+                                  const Positioned(
+                                      left: 6,
+                                      top: 6,
+                                      child: Icon(Icons.bookmark_rounded,
+                                          color: Colors.white,
+                                          shadows: [Shadow(blurRadius: 6)])),
+                                Positioned(
+                                    bottom: 6,
+                                    left: 6,
+                                    child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                            color: const Color(0xd6101422),
+                                            borderRadius:
+                                                BorderRadius.circular(7)),
+                                        child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 3),
+                                            child: Text(
+                                                '${t.anime?.$2 ?? 1} EP',
+                                                style: const TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.white)))))
+                              ])),
+                          const SizedBox(height: 7),
+                          Flexible(
+                              child: Text(t.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.2,
+                                      fontSize: 13))),
+                          Text(t.author.split(' · ').first,
+                              style: TextStyle(
+                                  color: c.onSurfaceVariant, fontSize: 11),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis)
+                        ]));
+              });
+        }),
       if (list.length > shown)
         OutlinedButton(
             onPressed: () => setState(() => shown += 24),
             child: const Text('Show more anime')),
+      _gap,
       const Text(
           'Catalog · Anime Offline Database by manami-project · ODbL 1.0 / DbCL 1.0',
           style: _light),
@@ -856,7 +1146,164 @@ class _StationMediaState extends State<StationMedia> {
   }
 
   List<Widget> musicBody() {
-    final ink = Theme.of(context).colorScheme.primary;
+    final c = Theme.of(context).colorScheme;
+    final ink = c.primary;
+    final player = Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Container(
+            decoration: BoxDecoration(
+                color: c.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(18)),
+            padding: const EdgeInsets.all(4),
+            child: Row(children: [
+              for (final source in ['Spotify', 'YouTube'])
+                Expanded(child: Builder(builder: (context) {
+                  final selected = db.spotify == (source == 'Spotify');
+                  return Semantics(
+                      selected: selected,
+                      button: true,
+                      child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            if (selected) return;
+                            setState(() => db.spotify = source == 'Spotify');
+                            db.prefs.setBool('${db.key}.spotify', db.spotify);
+                            if (!db.spotify) unawaited(db.refresh());
+                          },
+                          child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 210),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              decoration: BoxDecoration(
+                                  color:
+                                      selected ? c.surface : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: selected
+                                      ? [
+                                          BoxShadow(
+                                              color: Colors.black.withAlpha(12),
+                                              blurRadius: 7,
+                                              offset: const Offset(0, 2))
+                                        ]
+                                      : null),
+                              child: Text(source,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: selected
+                                          ? ink
+                                          : c.onSurfaceVariant)))));
+                }))
+            ])));
+    final phone = Material(
+        color: c.surfaceContainerHigh,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(18),
+        child: ListTile(
+            leading: Icon(Icons.library_music_outlined, color: ink),
+            title: const Text('Play from phone'),
+            subtitle: const Text('Keep listening across tabs'),
+            trailing: const Icon(Icons.add),
+            onTap: () => musicDeck.pick(context, _stopPlayer)));
+    if (db.spotify)
+      return [
+        player,
+        TextField(
+            controller: songSearch,
+            maxLength: 160,
+            textInputAction: TextInputAction.search,
+            onSubmitted: spotifySearch,
+            decoration: InputDecoration(
+                counterText: '',
+                hintText: 'Search on Spotify',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: IconButton(
+                    tooltip: 'Open Spotify search',
+                    icon: const Icon(Icons.north_east),
+                    onPressed: () => spotifySearch(songSearch.text)),
+                filled: true,
+                fillColor: c.surfaceContainerHigh,
+                border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    borderRadius: BorderRadius.circular(18)))),
+        const SizedBox(height: 14),
+        Material(
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(24),
+            color: const Color(0xff161626),
+            child: InkWell(
+                onTap: () => spotifySearch('anime night drive playlist'),
+                child: Stack(children: [
+                  Positioned.fill(
+                      child: Image.asset(_music, fit: BoxFit.cover)),
+                  const Positioned.fill(
+                      child: DecoratedBox(
+                          decoration: BoxDecoration(
+                              gradient: LinearGradient(colors: [
+                    Color(0xed0d1121),
+                    Color(0x230d1121)
+                  ])))),
+                  const Padding(
+                      padding: EdgeInsets.all(20),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              Icon(Icons.graphic_eq_rounded,
+                                  color: Colors.white, size: 18),
+                              SizedBox(width: 8),
+                              Expanded(
+                                  child: Text('YUME STATION',
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          letterSpacing: 2,
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700)))
+                            ]),
+                            SizedBox(height: 32),
+                            Text('Night drive',
+                                style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -.8,
+                                    color: Colors.white)),
+                            SizedBox(height: 4),
+                            Row(children: [
+                              Expanded(
+                                  child: Text('Find anime mixes on Spotify',
+                                      style: TextStyle(
+                                          color: Colors.white, fontSize: 13))),
+                              Icon(Icons.north_east,
+                                  color: Colors.white, size: 20)
+                            ])
+                          ]))
+                ]))),
+        _title('Quick searches'),
+        for (final pick in [
+          (Icons.bolt_rounded, 'Anime openings', 'Anime opening songs'),
+          (Icons.favorite_outline, 'K-pop hits', 'K-pop hits'),
+          (Icons.piano_outlined, 'Piano & soundtracks', 'Anime piano OST'),
+          (Icons.nightlight_outlined, 'Late night', 'Korean R&B chill')
+        ])
+          Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Material(
+                  clipBehavior: Clip.antiAlias,
+                  color: c.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(16),
+                  child: ListTile(
+                      leading: Icon(pick.$1, color: ink),
+                      title: Text(pick.$2,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      trailing: const Icon(Icons.north_east, size: 17),
+                      onTap: () => spotifySearch(pick.$3)))),
+        Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 5),
+            child: Text(
+                'Choose a song in Spotify, then return here. Spotify handles playback and lock-screen controls. Links may open in your browser.',
+                style: TextStyle(
+                    fontSize: 12, height: 1.45, color: c.onSurfaceVariant))),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) phone
+      ];
     final mix = _songs.where((t) => t.group == _moods[mood]).toList();
     final covers = [
       StationTheme.sakura,
@@ -867,6 +1314,7 @@ class _StationMediaState extends State<StationMedia> {
       StationTheme.snow
     ];
     return [
+      player,
       _Cover(
           art: _music,
           title: [
@@ -878,42 +1326,55 @@ class _StationMediaState extends State<StationMedia> {
           caption: ['Quiet', 'Focus', 'Evening', 'Energy'][mood] + ' mix',
           play: () => _open(context, db, mix.first,
               mix: mix.map((s) => s.id).toList())),
+      _gap,
+      Row(children: [
+        for (final entry in _genreCounts.entries) ...[
+          if (entry.key == 'K-pop') const SizedBox(width: 12),
+          Expanded(
+              child: Material(
+                  color: entry.key == 'Anime'
+                      ? Theme.of(context).colorScheme.primaryContainer
+                      : Theme.of(context).colorScheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(18),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => _Search(db, genre: entry.key))),
+                      child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: DefaultTextStyle(
+                              style: TextStyle(
+                                  color: entry.key == 'Anime'
+                                      ? Theme.of(context)
+                                          .colorScheme
+                                          .onPrimaryContainer
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onTertiaryContainer),
+                              child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(children: [
+                                      Expanded(
+                                          child: Text(entry.key, style: _bold)),
+                                      const Text('\u2197', style: _bold)
+                                    ]),
+                                    _small,
+                                    Text('${entry.value} videos', style: _light)
+                                  ]))))))
+        ]
+      ]),
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) phone,
       _title('Pick a mood'),
-      Stack(children: [
-        Positioned(
-            left: 0,
-            right: 0,
-            top: 14,
-            child: FractionallySizedBox(
-                widthFactor: .75, child: Container(height: 2, color: ink))),
-        Row(children: [
-          for (final (i, s) in _moods.indexed)
-            Expanded(
-                child: InkWell(
-                    onTap: () => setState(() => mood = i),
-                    child: Column(children: [
-                      SizedBox(
-                          height: 30,
-                          child: Center(
-                              child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  width: i == mood ? 24 : 14,
-                                  height: i == mood ? 24 : 14,
-                                  decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: Theme.of(context)
-                                          .scaffoldBackgroundColor,
-                                      border: Border.all(color: ink, width: 2)),
-                                  child: i == mood
-                                      ? Center(
-                                          child: CircleAvatar(
-                                              radius: 6, backgroundColor: ink))
-                                      : null))),
-                      Text(s,
-                          style:
-                              TextStyle(color: i == mood ? ink : Colors.white))
-                    ])))
-        ])
+      Wrap(spacing: 7, runSpacing: 5, children: [
+        for (final (i, s) in _moods.indexed)
+          ChoiceChip(
+              label: Text(s),
+              showCheckmark: false,
+              selected: mood == i,
+              onSelected: (_) => setState(() => mood = i))
       ]),
       _title('Your playlists',
           action: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -962,7 +1423,7 @@ class _StationMediaState extends State<StationMedia> {
           action: const Text('via YouTube', style: _light)),
       for (final t in mix) _Track(db, t),
       _title('More music', action: const Text('via YouTube', style: _light)),
-      for (final t in db.clips.values.where((v) => !mix.contains(v)))
+      for (final t in db.clips.values.where((v) => !mix.contains(v)).take(10))
         _Track(db, t)
     ];
   }
@@ -970,17 +1431,15 @@ class _StationMediaState extends State<StationMedia> {
 
 class _Cover extends StatelessWidget {
   final String art, title, caption;
-  final bool resume;
+
   final VoidCallback play;
   const _Cover(
       {required this.art,
       required this.title,
       required this.caption,
-      required this.play,
-      this.resume = false});
+      required this.play});
   @override
   Widget build(BuildContext context) {
-    final music = art == _music;
     return InkWell(
         onTap: play,
         child: ClipRRect(
@@ -992,12 +1451,8 @@ class _Cover extends StatelessWidget {
                   DecoratedBox(
                       decoration: BoxDecoration(
                           gradient: LinearGradient(
-                              begin: music
-                                  ? Alignment.centerRight
-                                  : Alignment.topCenter,
-                              end: music
-                                  ? Alignment.centerLeft
-                                  : Alignment.bottomCenter,
+                              begin: Alignment.centerRight,
+                              end: Alignment.centerLeft,
                               colors: const [
                         Colors.transparent,
                         Colors.black87
@@ -1009,33 +1464,22 @@ class _Cover extends StatelessWidget {
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (music) Text(caption),
+                            Text(caption,
+                                style: const TextStyle(color: Colors.white)),
                             Text(title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                    fontFamily: music ? 'serif' : null,
-                                    fontSize: music ? 32 : 26,
+                                    fontFamily: 'serif',
+                                    fontSize: 32,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white)),
                             _small,
-                            if (music)
-                              IconButton.filled(
-                                  tooltip: 'Play mix',
-                                  onPressed: play,
-                                  icon: const Icon(Icons.play_arrow),
-                                  iconSize: 30)
-                            else
-                              Row(children: [
-                                Expanded(
-                                    child: Text(caption,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis)),
-                                FilledButton.icon(
-                                    onPressed: play,
-                                    icon: const Icon(Icons.play_arrow),
-                                    label: Text(resume ? 'Resume' : 'Play'))
-                              ])
+                            IconButton.filled(
+                                tooltip: 'Play mix',
+                                onPressed: play,
+                                icon: const Icon(Icons.play_arrow),
+                                iconSize: 30)
                           ]))
                 ]))));
   }
@@ -1056,7 +1500,8 @@ class _Track extends StatelessWidget {
       child: InkWell(
           onTap: play ?? () => _open(context, db, t),
           child: Row(children: [
-            _art(t.cover.isEmpty ? t.id : t.cover, width: 96, height: 60),
+            _art(t.cover.isEmpty ? t.id : t.cover,
+                width: db.music ? 60 : 96, height: 60),
             const SizedBox(width: 12),
             Expanded(
                 child: Column(
@@ -1066,7 +1511,10 @@ class _Track extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.bold)),
-                  Text(t.author,
+                  Text(
+                      t.detail.isEmpty
+                          ? t.author
+                          : '${t.author} \u00b7 ${t.detail}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: _light)
@@ -1146,7 +1594,8 @@ class _Playlist extends StatelessWidget {
 class _Search extends StatefulWidget {
   final _Library db;
   final String? playlist;
-  const _Search(this.db, {this.playlist});
+  final String? genre;
+  const _Search(this.db, {this.playlist, this.genre});
   @override
   State<_Search> createState() => _SearchState();
 }
@@ -1209,42 +1658,91 @@ class _SearchState extends State<_Search> {
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(
           title: TextField(
-              autofocus: true,
+              autofocus: widget.genre == null,
               onChanged: (v) => setState(() => query = v.trim()),
               onSubmitted: (_) => lookup(),
               decoration: InputDecoration(
-                  hintText: db.music
-                      ? 'Search or paste YouTube link'
-                      : 'Search anime',
+                  hintText: widget.genre != null
+                      ? 'Search ${widget.genre}'
+                      : db.music
+                          ? 'Search or paste YouTube link'
+                          : 'Search anime',
                   border: InputBorder.none))),
       body: AnimatedBuilder(
           animation: db,
           builder: (_, __) {
-            final rows = db.clips.values
-                .where((t) => '${t.name} ${t.author} ${t.group} ${t.id}'
-                    .toLowerCase()
-                    .contains(query.toLowerCase()))
-                .toList();
-            return ListView(padding: const EdgeInsets.all(16), children: [
-              if (busy)
-                const LinearProgressIndicator()
-              else if (db.music && query.startsWith('http'))
-                FilledButton(
-                    onPressed: lookup, child: const Text('Open YouTube link')),
-              _title(widget.playlist ?? 'Station catalog'),
-              if (rows.isEmpty) const Text('No matches in this catalog.'),
-              for (final t in rows.take(db.music ? rows.length : 60))
-                _Track(db, t,
-                    play: () => pick(t),
-                    trailing: widget.playlist == null
-                        ? null
-                        : IconButton(
-                            onPressed: () => pick(t),
-                            icon: Icon(
-                                db.playlists[widget.playlist]!.contains(t.id)
-                                    ? Icons.check
-                                    : Icons.add)))
-            ]);
+            final genre = widget.genre;
+            final words = query.toLowerCase().split(RegExp(r'\s+'));
+            final rows = db.clips.values.where((t) {
+              if (genre != null && genre != t.group) return false;
+              if (query.isEmpty) return true;
+              final text =
+                  '${t.name} ${t.author} ${t.group} ${t.detail} ${t.id}'
+                      .toLowerCase()
+                      .replaceAll('k-pop', 'kpop');
+              return words.every(
+                  (word) => text.contains(word.replaceAll('k-pop', 'kpop')));
+            }).toList();
+            return ListView.builder(
+                key: ValueKey(query),
+                padding: const EdgeInsets.all(16),
+                itemCount:
+                    1 + (db.music ? rows.length : math.min(rows.length, 60)),
+                itemBuilder: (context, index) {
+                  if (index == 0)
+                    return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (busy)
+                            const LinearProgressIndicator()
+                          else if (db.music && query.startsWith('http'))
+                            FilledButton(
+                                onPressed: lookup,
+                                child: const Text('Open YouTube link')),
+                          _title(widget.playlist ?? genre ?? 'Station catalog',
+                              action: db.music
+                                  ? IconButton(
+                                      tooltip: 'Catalog credits',
+                                      icon: const Icon(Icons.info_outline),
+                                      onPressed: () => showDialog<void>(
+                                          context: context,
+                                          builder: (context) => const AlertDialog(
+                                              title: Text('Catalog credits'),
+                                              content: SingleChildScrollView(
+                                                  child: SelectableText(
+                                                      'YouTube playback varies by region and channel.\n\nAnime themes adapted from nonlooped (titles and artist names edited)\nhttps://github.com/nonlooped/anime-op-ed-dataset\nCC BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/\n\nK-pop release data\nhttps://github.com/mjgarciamoran/kpop_release_database')))))
+                                  : null),
+                          if (db.music)
+                            Row(children: [
+                              Expanded(
+                                  child: Text(
+                                      '${rows.length} videos \u00b7 YouTube',
+                                      style: _light)),
+                              if (genre != null && rows.isNotEmpty)
+                                TextButton.icon(
+                                    onPressed: () {
+                                      final mix = rows.toList()..shuffle();
+                                      _open(context, db, mix.first,
+                                          mix: mix
+                                              .take(20)
+                                              .map((t) => t.id)
+                                              .toList());
+                                    },
+                                    icon: const Icon(Icons.shuffle),
+                                    label: const Text('Shuffle'))
+                            ]),
+                          if (rows.isEmpty)
+                            const Text('No matches in this catalog.')
+                        ]);
+                  final t = rows[index - 1];
+                  return _Track(db, t,
+                      play: () => pick(t),
+                      trailing: widget.playlist == null
+                          ? null
+                          : IconButton(
+                              onPressed: () => pick(t),
+                              icon: const Icon(Icons.add)));
+                });
           }));
 }
 
@@ -1392,6 +1890,8 @@ class _NowState extends State<_Now> with WidgetsBindingObserver, _Playback {
                       ? id
                       : 'ani:$episodeKey:sub');
       generation++;
+      playing = false;
+      progress = 0;
       recorded = false;
       failed = false;
       ended = false;
@@ -1417,6 +1917,15 @@ class _NowState extends State<_Now> with WidgetsBindingObserver, _Playback {
       final pos = (data[0] as num).toInt(),
           len = (data[1] as num).toInt(),
           state = data[2];
+      if (db.music) {
+        final nextProgress = len > 0 ? (pos / len).clamp(0.0, 1.0) : 0.0;
+        final active = state == 1 || state == 3;
+        if (playing != active || progress != nextProgress)
+          setState(() {
+            playing = active;
+            progress = nextProgress;
+          });
+      }
       if (state == -2) {
         final next = nextSource();
         if (next != null) {
@@ -1453,91 +1962,239 @@ class _NowState extends State<_Now> with WidgetsBindingObserver, _Playback {
     }
   }
 
-  bool mini = false;
+  bool mini = false, tucked = false;
+  bool playing = false;
+  double progress = 0;
+  // Keep the platform view mounted. A tab transition never sends a media command.
+  Future<void> onTabLeave() async {
+    if (mounted && db.music && !mini) setState(() => mini = true);
+  }
+
+  void browse() {
+    setState(() => mini = true);
+    final route = _stationRoute;
+    final nav = route?.navigator;
+    if (route == null || nav == null || !route.isActive) return;
+    nav.popUntil((r) => r == route || r.isFirst);
+    if (route.isCurrent && nav.canPop()) nav.pop();
+  }
+
+  Future<void> toggleMusic() async {
+    if (tucked) {
+      await reveal();
+    }
+    if (!mounted) return;
+    if (failed) {
+      change(t, 0);
+      return;
+    }
+    await signal('toggleMusic');
+    final c = channel;
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (mounted && c != null && channel == c) await poll(c);
+  }
+
+  Future<void> tuck() async {
+    await signal('pause');
+    if (mounted)
+      setState(() {
+        mini = true;
+        tucked = true;
+      });
+  }
+
+  Future<void> reveal() async {
+    setState(() => tucked = false);
+    await signal('resume');
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!tucked) super.didChangeAppLifecycleState(state);
+  }
+
   Offset? offset;
   Widget floating(Widget player) {
     final mq = MediaQuery.of(context);
     final bounds = mq.size;
     final small = mini || bounds.height < 450;
-    final width = small ? math.min(232.0, bounds.width) : bounds.width;
-    final height = small ? 248.0 : bounds.height - mq.padding.vertical;
+    final dockBottom = mq.padding.bottom + 74;
+    final room = bounds.height - mq.padding.top - dockBottom - 60;
+    final width = small ? math.min(200.0, bounds.width) : bounds.width;
+    final height = small ? 236.0 : bounds.height - mq.padding.vertical;
     final pos = offset ??
         Offset(bounds.width - width - 10,
-            bounds.height - height - mq.padding.bottom - 88);
+            bounds.height - height - dockBottom - 62);
     final x = small ? pos.dx.clamp(0.0, bounds.width - width).toDouble() : 0.0;
     final y = small
         ? pos.dy
             .clamp(
                 mq.padding.top,
                 math.max(
-                    mq.padding.top, bounds.height - height - mq.padding.bottom))
+                    mq.padding.top,
+                    bounds.height -
+                        height -
+                        (room >= height ? dockBottom + 60 : mq.padding.bottom)))
             .toDouble()
         : mq.padding.top;
-    return Positioned(
-        left: x,
-        top: y,
-        width: width,
-        height: height,
-        child: Material(
-            elevation: 12,
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(small ? 16 : 0),
-            clipBehavior: Clip.antiAlias,
-            child: Column(children: [
-              GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanUpdate: (d) {
-                    if (small) setState(() => offset = Offset(x, y) + d.delta);
-                  },
-                  child: Row(children: [
+    return Stack(children: [
+      Positioned(
+          left: x,
+          top: y,
+          width: width,
+          height: height,
+          child: Offstage(
+              offstage: tucked,
+              child: Material(
+                  elevation: 9,
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(small ? 16 : 0),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(children: [
+                    GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onPanUpdate: (d) {
+                          if (small)
+                            setState(() => offset = Offset(x, y) + d.delta);
+                        },
+                        child: SizedBox(
+                            height: small ? 36 : 48,
+                            child: Row(children: [
+                              IconButton(
+                                  tooltip: small ? 'Expand' : 'Minimize',
+                                  onPressed: () => setState(() => mini = !mini),
+                                  icon: Icon(small
+                                      ? Icons.open_in_full
+                                      : Icons.keyboard_arrow_down)),
+                              if (small)
+                                const Expanded(
+                                    child: Icon(Icons.drag_indicator, size: 18))
+                              else
+                                Expanded(
+                                    child: Text('Now playing',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.bold))),
+                              if (!small)
+                                TextButton.icon(
+                                    onPressed: browse,
+                                    icon: const Icon(Icons.home_outlined,
+                                        size: 18),
+                                    label: const Text('Tabs')),
+                              IconButton(
+                                  tooltip: 'Pause and hide',
+                                  icon: const Icon(
+                                      Icons.visibility_off_outlined,
+                                      size: 18),
+                                  onPressed: tuck),
+                              IconButton(
+                                  tooltip: 'Stop music',
+                                  onPressed: _stopPlayer,
+                                  icon: const Icon(Icons.close))
+                            ]))),
+                    SizedBox(
+                        height: small
+                            ? 200
+                            : math.max(
+                                200.0, math.min(height * .38, width * 9 / 16)),
+                        width: width,
+                        child: player),
+                    if (!small)
+                      Expanded(
+                          child: AnimatedBuilder(
+                              animation: db,
+                              builder: (_, __) => ListView(
+                                      padding: const EdgeInsets.all(18),
+                                      children: [
+                                        Row(children: [
+                                          Expanded(
+                                              child:
+                                                  Text(t.name, style: _bold)),
+                                          IconButton(
+                                              onPressed: () => db.toggle(t.id),
+                                              icon: Icon(db.saved.contains(t.id)
+                                                  ? Icons.favorite
+                                                  : Icons.favorite_border))
+                                        ]),
+                                        Text('${t.author} · YouTube',
+                                            style: _light),
+                                        _gap,
+                                        if (failed)
+                                          TextButton(
+                                              onPressed: () => change(t, 0),
+                                              child: const Text(
+                                                  'Playback unavailable · Retry')),
+                                        ...musicPanel()
+                                      ])))
+                  ])))),
+      if (small && (room >= height || tucked))
+        Positioned(
+            left: 8,
+            right: 8,
+            bottom: dockBottom,
+            child: Material(
+                elevation: 4,
+                color: Theme.of(context).colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
                     IconButton(
-                        tooltip: small ? 'Expand' : 'Minimize',
-                        onPressed: () => setState(() => mini = !mini),
-                        icon: Icon(small
-                            ? Icons.open_in_full
-                            : Icons.keyboard_arrow_down)),
+                        tooltip: tucked ? 'Show music player' : 'Open player',
+                        onPressed: tucked
+                            ? reveal
+                            : () => setState(() => mini = false),
+                        icon: Icon(tucked
+                            ? Icons.headphones_rounded
+                            : Icons.keyboard_arrow_up)),
                     Expanded(
-                        child: Text(small ? t.name : 'Now playing',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold))),
-                    IconButton(
-                        tooltip: 'Stop music',
-                        onPressed: _stopPlayer,
-                        icon: const Icon(Icons.close))
-                  ])),
-              SizedBox(
-                  height: small
-                      ? 200
-                      : math.max(200.0, math.min(height * .38, width * 9 / 16)),
-                  width: width,
-                  child: player),
-              if (!small)
-                Expanded(
-                    child: AnimatedBuilder(
-                        animation: db,
-                        builder: (_, __) => ListView(
-                                padding: const EdgeInsets.all(18),
+                        child: InkWell(
+                            onTap: tucked
+                                ? reveal
+                                : () => setState(() => mini = false),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(children: [
-                                    Expanded(child: Text(t.name, style: _bold)),
-                                    IconButton(
-                                        onPressed: () => db.toggle(t.id),
-                                        icon: Icon(db.saved.contains(t.id)
-                                            ? Icons.favorite
-                                            : Icons.favorite_border))
-                                  ]),
-                                  Text('${t.author} · YouTube', style: _light),
-                                  _gap,
-                                  if (failed)
-                                    TextButton(
-                                        onPressed: () => change(t, 0),
-                                        child: const Text(
-                                            'Playback unavailable · Retry')),
-                                  ...musicPanel()
-                                ])))
-            ])));
+                                  Text(t.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14)),
+                                  Text(
+                                      tucked
+                                          ? 'Paused'
+                                          : failed
+                                              ? 'Unavailable'
+                                              : t.author,
+                                      style: const TextStyle(fontSize: 12),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis)
+                                ]))),
+                    IconButton(
+                        tooltip:
+                            playing && !tucked ? 'Pause song' : 'Play song',
+                        onPressed: toggleMusic,
+                        icon: Icon(playing && !tucked
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded)),
+                    if (!tucked && db.queue.isNotEmpty)
+                      IconButton(
+                          tooltip: 'Next song',
+                          onPressed: () {
+                            if (db.queue.isNotEmpty)
+                              change(db.clips[db.queue.first]!, 0);
+                          },
+                          icon: const Icon(Icons.skip_next_rounded)),
+                    IconButton(
+                        tooltip: 'Close bar',
+                        onPressed: _stopPlayer,
+                        icon: const Icon(Icons.close, size: 19))
+                  ]),
+                  LinearProgressIndicator(value: progress, minHeight: 2)
+                ])))
+    ]);
   }
 
   @override
