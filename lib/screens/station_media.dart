@@ -2031,13 +2031,13 @@ class _NowState extends State<_Now> with WidgetsBindingObserver, _Playback {
 
   Offset? offset;
   Widget floating(Widget player) {
-    final mq = MediaQuery.of(context);
-    final bounds = mq.size;
+    final padding = MediaQuery.paddingOf(context);
+    final bounds = MediaQuery.sizeOf(context);
     final small = mini || bounds.height < 450;
-    final dockBottom = mq.padding.bottom + 74;
-    final room = bounds.height - mq.padding.top - dockBottom - 60;
+    final dockBottom = padding.bottom + 74;
+    final room = bounds.height - padding.top - dockBottom - 60;
     final width = small ? math.min(200.0, bounds.width) : bounds.width;
-    final height = small ? 236.0 : bounds.height - mq.padding.vertical;
+    final height = small ? 236.0 : bounds.height - padding.vertical;
     final pos = offset ??
         Offset(bounds.width - width - 10,
             bounds.height - height - dockBottom - 62);
@@ -2045,14 +2045,14 @@ class _NowState extends State<_Now> with WidgetsBindingObserver, _Playback {
     final y = small
         ? pos.dy
             .clamp(
-                mq.padding.top,
+                padding.top,
                 math.max(
-                    mq.padding.top,
+                    padding.top,
                     bounds.height -
                         height -
-                        (room >= height ? dockBottom + 60 : mq.padding.bottom)))
+                        (room >= height ? dockBottom + 60 : padding.bottom)))
             .toDouble()
-        : mq.padding.top;
+        : padding.top;
     return Stack(children: [
       Positioned(
           left: x,

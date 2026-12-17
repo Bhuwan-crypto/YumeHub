@@ -49,81 +49,84 @@ class FirstApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<StationTheme>(
       valueListenable: themeChoice,
-      builder: (context, palette, _) => MaterialApp(
-            title: 'YumeHub',
-            debugShowCheckedModeBanner: false,
-            themeAnimationDuration:
-                MediaQuery.maybeOf(context)?.disableAnimations == true
-                    ? Duration.zero
-                    : const Duration(milliseconds: 480),
-            themeAnimationCurve: Curves.easeInOutCubicEmphasized,
-            theme: ThemeData(
-              colorScheme: palette.scheme,
-              filledButtonTheme: const FilledButtonThemeData(
-                  style: ButtonStyle(foregroundBuilder: _press)),
-              outlinedButtonTheme: const OutlinedButtonThemeData(
-                  style: ButtonStyle(foregroundBuilder: _press)),
-              textButtonTheme: const TextButtonThemeData(
-                  style: ButtonStyle(foregroundBuilder: _press)),
-              iconButtonTheme: const IconButtonThemeData(
-                  style: ButtonStyle(foregroundBuilder: _press)),
-              scaffoldBackgroundColor: palette.background,
-              appBarTheme: AppBarTheme(
-                  backgroundColor: palette.background,
-                  foregroundColor: palette.ink,
-                  elevation: 0,
-                  scrolledUnderElevation: 0),
-              pageTransitionsTheme: const PageTransitionsTheme(builders: {
-                TargetPlatform.android: _SilkTransition(),
-                TargetPlatform.iOS: _SilkTransition(),
-                TargetPlatform.macOS: _SilkTransition(),
-              }),
-              splashFactory: InkRipple.splashFactory,
-              splashColor: palette.accent.withAlpha(26),
-              highlightColor: palette.accent.withAlpha(14),
-              navigationBarTheme: NavigationBarThemeData(
-                  surfaceTintColor: Colors.transparent,
-                  elevation: 0,
-                  labelTextStyle: WidgetStateProperty.resolveWith((states) =>
-                      TextStyle(
-                          fontSize: 12,
-                          fontWeight: states.contains(WidgetState.selected)
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: states.contains(WidgetState.selected)
-                              ? palette.accent
-                              : palette.scheme.onSurfaceVariant))),
-              cardTheme: palette.light
-                  ? CardThemeData(
-                      color: palette.surface,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20),
-                          side: BorderSide(
-                              color: palette.scheme.outlineVariant
-                                  .withAlpha(140))))
-                  : null,
-              inputDecorationTheme: InputDecorationTheme(
-                filled: true,
-                fillColor: palette.surface,
-                prefixIconColor:
-                    palette.light ? palette.accent : const Color(0xffb4a6d7),
-                hintStyle: TextStyle(
-                    color: palette.light
-                        ? palette.scheme.onSurfaceVariant
-                        : const Color(0xff9997b2)),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide(color: palette.accent),
-                ),
+      builder: (context, palette, _) {
+        // Keyboard insets change every frame. Only motion preferences affect this theme.
+        final scheme = palette.scheme;
+        return MaterialApp(
+          title: 'YumeHub',
+          debugShowCheckedModeBanner: false,
+          themeAnimationDuration:
+              MediaQuery.maybeDisableAnimationsOf(context) == true
+                  ? Duration.zero
+                  : const Duration(milliseconds: 480),
+          themeAnimationCurve: Curves.easeInOutCubicEmphasized,
+          theme: ThemeData(
+            colorScheme: scheme,
+            filledButtonTheme: const FilledButtonThemeData(
+                style: ButtonStyle(foregroundBuilder: _press)),
+            outlinedButtonTheme: const OutlinedButtonThemeData(
+                style: ButtonStyle(foregroundBuilder: _press)),
+            textButtonTheme: const TextButtonThemeData(
+                style: ButtonStyle(foregroundBuilder: _press)),
+            iconButtonTheme: const IconButtonThemeData(
+                style: ButtonStyle(foregroundBuilder: _press)),
+            scaffoldBackgroundColor: palette.background,
+            appBarTheme: AppBarTheme(
+                backgroundColor: palette.background,
+                foregroundColor: palette.ink,
+                elevation: 0,
+                scrolledUnderElevation: 0),
+            pageTransitionsTheme: const PageTransitionsTheme(builders: {
+              TargetPlatform.android: _SilkTransition(),
+              TargetPlatform.iOS: _SilkTransition(),
+              TargetPlatform.macOS: _SilkTransition(),
+            }),
+            splashFactory: InkRipple.splashFactory,
+            splashColor: palette.accent.withAlpha(26),
+            highlightColor: palette.accent.withAlpha(14),
+            navigationBarTheme: NavigationBarThemeData(
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                labelTextStyle: WidgetStateProperty.resolveWith((states) =>
+                    TextStyle(
+                        fontSize: 12,
+                        fontWeight: states.contains(WidgetState.selected)
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: states.contains(WidgetState.selected)
+                            ? palette.accent
+                            : scheme.onSurfaceVariant))),
+            cardTheme: palette.light
+                ? CardThemeData(
+                    color: palette.surface,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                        side: BorderSide(
+                            color: scheme.outlineVariant.withAlpha(140))))
+                : null,
+            inputDecorationTheme: InputDecorationTheme(
+              filled: true,
+              fillColor: palette.surface,
+              prefixIconColor:
+                  palette.light ? palette.accent : const Color(0xffb4a6d7),
+              hintStyle: TextStyle(
+                  color: palette.light
+                      ? scheme.onSurfaceVariant
+                      : const Color(0xff9997b2)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16),
+                borderSide: BorderSide(color: palette.accent),
               ),
             ),
-            home: const Gate(),
-          ));
+          ),
+          home: const Gate(),
+        );
+      });
 }
 
 class Gate extends ConsumerWidget {
