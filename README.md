@@ -28,4 +28,4 @@ Developed by **Bhuwan Bhatt**
 
 </div>
 
-<div align ="center">[**How I built YumeHub**](./docs/How-I-Built-YumeHub.pdf) 4 pages</div>
+<p align="center"><a href="./docs/How-I-Built-YumeHub.pdf"><strong>How I Built YumeHub</strong></a> · PDF · 6 pages</p>
