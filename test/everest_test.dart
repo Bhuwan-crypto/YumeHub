@@ -8,17 +8,41 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   test('All six camps and summit cap', () {
+    expect(campXp, [500, 3000, 12000, 32000, 62000, 100000]);
     for (final (index, l) in milestones.indexed) {
-      final a = Ascent(const Ascent(0, 150).threshold(l), 150);
+      final a = Ascent(campXp[index]);
+      expect(a.threshold(l), a.xp);
+      expect(a.level, l);
       expect(a.camp, index);
       expect(a.location, index.toDouble());
-      if (l > 1) expect(Ascent(a.xp - 1, 150).camp, index - 1);
+      expect(Ascent(a.xp - 1).level, l - 1);
     }
-    expect(const Ascent(999999, 100).level, 100);
-    expect(const Ascent(75, 150).fraction, .5);
-    expect(const Ascent(150, 150).remaining, 155);
-    expect(const Ascent(0, 150).threshold(100), 39105);
-    expect(const Ascent(39104, 150).level, 99);
+    for (int l = 1; l < 100; l++) {
+      final start = const Ascent(0).threshold(l);
+      final next = const Ascent(0).threshold(l + 1);
+      expect(Ascent(start).fraction, 0);
+      expect(Ascent(next - 1).remaining, 1);
+      expect(Ascent(next - 1).level, l);
+      expect(Ascent(next - 1).fraction, inExclusiveRange(0, 1));
+    }
+    expect(const Ascent(999999).level, 100);
+    expect(const Ascent(100000).remaining, 0);
+    expect(const Ascent(99999).level, 99);
+  });
+  test(
+      'Old servers cannot unlock early and upgraded servers retain earned badges',
+      () {
+    final m = Everest('guest.local')
+      ..data = {
+        'xp': 3000,
+        'badges': [0, 1, 2, 3, 4, 5],
+        'step': 150
+      };
+    expect(m.badges, {0, 1});
+    m.data!['curve_version'] = 2;
+    expect(m.badges, {0, 1, 2, 3, 4, 5});
+    expect(m.climb.xp, 3000);
+    expect(m.climb.level, 10);
   });
   for (final width in [320.0, 800.0]) {
     testWidgets('Journey route and tracking $width', (t) async {
@@ -56,21 +80,21 @@ void main() {
       expect(model.climb.xp, 30);
       await t.scrollUntilVisible(find.text('Achievements'), 120);
       expect(find.text('Achievements'), findsOneWidget);
-      expect(find.text('1 / 6'), findsOneWidget);
-      expect(find.textContaining('120 XP to level 2'), findsOneWidget);
+      expect(find.text('0 / 6'), findsOneWidget);
+      expect(find.textContaining('220 XP to level 2'), findsOneWidget);
       final badge = find.text('Camp I').last;
       await t.ensureVisible(badge);
       await t.pumpAndSettle();
       await t.tap(badge);
       await t.pumpAndSettle();
-      expect(find.textContaining('1500 more XP'), findsOneWidget);
+      expect(find.textContaining('2970 more XP'), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       final earned = find.text('Base Camp').last;
       await t.ensureVisible(earned);
       await t.tap(earned);
       await t.pumpAndSettle();
-      expect(find.textContaining('Reached on this device'), findsOneWidget);
+      expect(find.textContaining('470 more XP'), findsOneWidget);
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       await t.scrollUntilVisible(find.text('How to climb'), 100);

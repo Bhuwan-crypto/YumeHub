@@ -27,10 +27,11 @@ class EpisodeAlerts extends ChangeNotifier with WidgetsBindingObserver {
     super.dispose();
   }
 
+  static final _showId = RegExp(r'^(Anime|tv):[0-9]+$');
   void sync(List<Entry> entries) {
     final shows = [
       for (final e in entries)
-        if (RegExp(r'^(Anime|tv):[0-9]+$').hasMatch(e.title.id))
+        if (_showId.hasMatch(e.title.id))
           {
             'id': e.title.id,
             'name': e.title.name,

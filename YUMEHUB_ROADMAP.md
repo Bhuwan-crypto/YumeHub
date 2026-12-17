@@ -156,3 +156,23 @@ The profile card, map, XP, camp badges and detail sheets follow the active palet
 
 ## YumeAI response style
 The app requests direct replies without routine greetings, short recommendation lists and numbered instructions. Offline help now shows three examples. The request test covers list sharing on and off.
+
+## Keyboard and library management
+Live search waits 180 ms after typing. Hidden tabs stop building after transitions, cover decoding is bounded, and only the current YumeAI answer updates as text streams. Settings supports reviewed, per-profile local removal by format. Manual cloud sync remains separate. Analysis clean. 65 tests passed, including compact and wide filtering, cancellation and profile isolation. Four existing login and library flow failures remain. Next, measure keyboard performance on an affected phone. No Android device connected for profiling.
+
+## Station sign-in
+Added a themed ticket form with railway artwork and a sleeping fox. Tested keyboard layout, validation and mode changes at widths 320, 412 and 1200. Analysis clean. 68 tests passed. Four existing library and login flow tests still need attention. Verified the sign-in screen on emulator-5554 using the cloud-enabled build.
+
+## Expandable search
+Explore, My List, Watch, Read and Music now share an animated search field with keyboard focus, clear and collapse controls and reduced motion support. Verified opening and closing Explore on emulator-5554. Analysis clean. 70 tests passed, with four existing login and library flow failures remaining.
+
+## Everest Journey 100,000 XP
+Badge XP targets are 500, 3,000, 12,000, 32,000, 62,000 and 100,000. XP earning is unchanged. Checked all level boundaries and tested the SQL migration locally with PGlite. Analysis clean, 71 tests passed, four pre-existing login and library tests failed. Installed on emulator. Production migration 202612170001_everest_100k.sql is pending Supabase CLI authentication.
+
+## Theme picker cleanup
+Removed the media preview and slider. Theme selection, saving and restoration passed at widths 320 and 800. Targeted analysis clean. Installed the cloud-enabled APK on the emulator. The four earlier login and library-flow failures remain outside this change.
+
+## Android performance and stability
+Fixed a collision between Profile scroll position and the Library statistics expansion state. Refreshed the login, Explore, title editing, JSON export and About navigation tests. Added checks for indexing and music lifecycle behavior. Reused normalized library fields and successful Explore landing results, batched streamed chat text per frame, bounded small avatar decoding and paused music UI polling in the background. Kept the same animation timing for the launch artwork and removed its extra wait.
+
+Flutter analysis clean. All 79 project tests passed. A separate mock stream delivered 2,000 Unicode fragments in order. Emulated Android release APK installed and hash verified. Median cold Activity launch across three samples went from 1,155 to 950 ms. PSS after 12 tab changes was 109,470 versus 108,604 KiB. Warm 5,000-entry lookup benchmark median went from 3,095 to 1,715 microseconds, p95 from 4,521 to 3,334. SurfaceFlinger interval p95 during 12 tab changes went from 33.55 to 39.19 ms and 37.32 ms on repeat. Intervals include idle gaps. No confirmed improvement in tab smoothness. Next, use Flutter DevTools on a physical Android phone in profile mode for UI and raster timings. Battery and 120 Hz performance are unverified.

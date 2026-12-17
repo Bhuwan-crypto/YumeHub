@@ -93,7 +93,12 @@ void main() {
       await t.pumpWidget(
           const MaterialApp(home: StationMedia(owner: 'music', music: true)));
       await t.pumpAndSettle();
+      expect(find.text('Search on Spotify'), findsNothing);
+      await t.tap(find.byTooltip('Search on Spotify'));
+      await t.pumpAndSettle();
       expect(find.text('Search on Spotify'), findsOneWidget);
+      await t.tap(find.byTooltip('Close search'));
+      await t.pumpAndSettle();
       expect(t.takeException(), isNull);
       await t.pumpWidget(const MaterialApp(home: YumeAI('assistant', null)));
       await t.pumpAndSettle();

@@ -1,3 +1,7 @@
+import '../services/library_index.dart';
+import 'expanding_search.dart';
+import 'search_delay.dart';
+import 'library_removal.dart';
 import 'feature_banner.dart';
 import 'themes.dart';
 import 'music_bar.dart';
@@ -64,7 +68,9 @@ class _TrackerState extends ConsumerState<Tracker> {
   );
   late final Everest journey;
   late final EpisodeAlerts alerts;
-  List<Entry> entries = [];
+  LibraryIndex libraryIndex = LibraryIndex([]);
+  List<Entry> get entries => libraryIndex.entries;
+  set entries(List<Entry> value) => libraryIndex = LibraryIndex(value);
   Profiles? profiles;
   PrivateProfile? profileData;
   String get displayLabel => guest
@@ -292,6 +298,7 @@ class _TrackerState extends ConsumerState<Tracker> {
     alerts.call('stop');
     alerts.dispose();
     listScroll.dispose();
+    listDelay.cancel();
     listQuery.dispose();
     query.dispose();
     scroll.dispose();
@@ -342,6 +349,30 @@ class _TrackerState extends ConsumerState<Tracker> {
       if (!remove) item,
       ...entries.where((e) => e.title.id != item.title.id),
     ];
+    await persistEntries(
+        updated,
+        remove
+            ? 'Removed from My List'
+            : '${item.title.name}  ·  ${item.status}');
+  }
+
+  Future<void> removeList() async {
+    if (!ready || writing || importing || entries.isEmpty) return;
+    final before = entries;
+    final owner = shelf.owner;
+    final selected = await chooseRemoval(context, before);
+    if (!mounted || selected == null || selected.isEmpty) return;
+    if (writing || importing || before != entries || owner != shelf.owner) {
+      toast('Library changed. Review your selection again.');
+      return;
+    }
+    final updated =
+        before.where((e) => !selected.contains(e.title.kind)).toList();
+    await persistEntries(
+        updated, 'Removed ${before.length - updated.length} from My List');
+  }
+
+  Future<void> persistEntries(List<Entry> updated, String message) async {
     writing = true;
     try {
       await shelf.write(updated);
@@ -353,11 +384,7 @@ class _TrackerState extends ConsumerState<Tracker> {
           if (!entries.any((e) => e.details.collections.contains(group)))
             group = null;
         });
-        toast(
-          remove
-              ? 'Removed from My List'
-              : '${item.title.name}  ·  ${item.status}',
-        );
+        toast(message);
       }
     } catch (_) {
       if (mounted) toast('Could not save changes. Please retry.');
@@ -414,7 +441,7 @@ class _TrackerState extends ConsumerState<Tracker> {
           selectedIndex: tab,
           onDestinationSelected: (i) {
             FocusScope.of(context).unfocus();
-            setState(() => tab = i);
+            if (tab != i) setState(() => tab = i);
           },
           destinations: [
             NavigationDestination(
@@ -466,8 +493,9 @@ class _TrackerState extends ConsumerState<Tracker> {
                         : const CircularProgressIndicator(),
                   )
                 : _TabMotion(index: tab, children: [
-                    () => home(),
-                    () => discover(),
+                    () => Consumer(builder: (_, tabRef, __) => home(tabRef)),
+                    () =>
+                        Consumer(builder: (_, tabRef, __) => discover(tabRef)),
                     () => library(),
                     () => profile()
                   ]),
@@ -477,11 +505,13 @@ class _TrackerState extends ConsumerState<Tracker> {
     );
   }
 
+  final listDelay = SearchDelay();
   final listQuery = TextEditingController();
   final listScroll = ScrollController();
   String? genre;
   bool showFilters = false;
   void goList(String choice) {
+    listDelay.cancel();
     listQuery.clear();
     setState(() {
       tab = 2;
@@ -494,48 +524,11 @@ class _TrackerState extends ConsumerState<Tracker> {
     if (listScroll.hasClients) listScroll.jumpTo(0);
   }
 
-  Widget field(
-    TextEditingController controller,
-    String hint,
-    VoidCallback submit, {
-    bool live = false,
-  }) =>
-      TextField(
-        controller: controller,
-        textInputAction: TextInputAction.search,
-        onSubmitted: (_) => submit(),
-        onChanged: (_) {
-          if (live) {
-            submit();
-          } else {
-            setState(() {});
-          }
-        },
-        decoration: InputDecoration(
-          hintText: hint,
-          prefixIcon: const Icon(Icons.search),
-          isDense: true,
-          filled: true,
-          fillColor: Theme.of(context).colorScheme.surface,
-          border: OutlineInputBorder(
-            borderSide: BorderSide.none,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          suffixIcon: controller.text.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () {
-                    controller.clear();
-                    submit();
-                  },
-                ),
-        ),
-      );
   Widget tabs(List<String> names, String active, ValueChanged<String> select) =>
       SizedBox(
           height: 46,
           child: ListView.separated(
+              key: PageStorageKey(names.first),
               scrollDirection: Axis.horizontal,
               itemCount: names.length,
               separatorBuilder: (_, __) => const SizedBox(width: 7),
@@ -734,12 +727,12 @@ class _TrackerState extends ConsumerState<Tracker> {
                 live: live)));
   }
 
-  Widget home() {
+  Widget home(WidgetRef tabRef) {
     final current = entries.where((e) => e.inProgress).firstOrNull;
     final watching = entries
         .where((e) => e.status == 'Watching' || e.status == 'Rewatching')
         .toList(growable: false);
-    final feed = ref.watch(liveTitles);
+    final feed = tabRef.watch(liveTitles);
     return RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(liveTitles);
@@ -931,10 +924,10 @@ class _TrackerState extends ConsumerState<Tracker> {
                               StationTheme.linen => StationTheme.amber,
                               _ => choice
                             }))));
-  Widget discover() {
+  Widget discover(WidgetRef tabRef) {
     final games = search.kind == 'Games';
     final feed = exploreFeed((search: search, genre: genre));
-    final data = ref.watch(feed);
+    final data = tabRef.watch(feed);
     final landing = search.kind == 'All' && search.query.isEmpty;
     return CustomScrollView(
       controller: scroll,
@@ -962,23 +955,29 @@ class _TrackerState extends ConsumerState<Tracker> {
                               ]))),
                           Padding(
                               padding: const EdgeInsets.all(14),
-                              child: Column(children: [
-                                Row(children: [
-                                  Expanded(
-                                      child: Text('Explore',
-                                          style: railTitle.copyWith(
-                                              color: Colors.white))),
-                                  IconButton.filledTonal(
-                                      tooltip: 'Add a title',
-                                      onPressed: () => edit(),
-                                      icon: const Icon(Icons.add))
-                                ]),
-                                const Spacer(),
-                                field(query, 'Search titles', () {
-                                  genre = null;
-                                  find();
-                                })
-                              ]))
+                              child: Align(
+                                  alignment: Alignment.topCenter,
+                                  child: ExpandingSearch(
+                                      controller: query,
+                                      hint: 'Search titles',
+                                      leading: Row(children: [
+                                        Expanded(
+                                            child: Text('Explore',
+                                                style: railTitle.copyWith(
+                                                    color: Colors.white))),
+                                        IconButton.filledTonal(
+                                            tooltip: 'Add a title',
+                                            onPressed: () => edit(),
+                                            icon: const Icon(Icons.add))
+                                      ]),
+                                      onClear: () {
+                                        genre = null;
+                                        find();
+                                      },
+                                      onSubmit: () {
+                                        genre = null;
+                                        find();
+                                      })))
                         ]))),
                 const SizedBox(height: 10),
                 tabs(['All', ...kinds], search.kind, (k) {
@@ -1027,45 +1026,48 @@ class _TrackerState extends ConsumerState<Tracker> {
                   const SizedBox(height: 10),
                   SizedBox(
                       height: 68,
-                      child:
-                          ListView(scrollDirection: Axis.horizontal, children: [
-                        for (final item in [
-                          ('Action', Icons.bolt_outlined),
-                          ('Fantasy', Icons.castle_outlined),
-                          ('Romance', Icons.favorite_border),
-                          ('Mystery', Icons.search),
-                          ('Comedy', Icons.sentiment_satisfied_alt),
-                          ('Sports', Icons.sports_soccer)
-                        ])
-                          Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: Material(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .primaryContainer
-                                      .withAlpha(128),
-                                  borderRadius: BorderRadius.circular(16),
-                                  child: InkWell(
+                      child: ListView(
+                          key: const PageStorageKey('genres'),
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final item in [
+                              ('Action', Icons.bolt_outlined),
+                              ('Fantasy', Icons.castle_outlined),
+                              ('Romance', Icons.favorite_border),
+                              ('Mystery', Icons.search),
+                              ('Comedy', Icons.sentiment_satisfied_alt),
+                              ('Sports', Icons.sports_soccer)
+                            ])
+                              Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: Material(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primaryContainer
+                                          .withAlpha(128),
                                       borderRadius: BorderRadius.circular(16),
-                                      onTap: () {
-                                        query.clear();
-                                        genre = item.$1;
-                                        find(kind: 'Anime');
-                                      },
-                                      child: SizedBox(
-                                          width: 104,
-                                          child: Column(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(item.$2,
-                                                    color: Theme.of(context)
-                                                        .colorScheme
-                                                        .primary),
-                                                const SizedBox(height: 4),
-                                                Text(item.$1)
-                                              ])))))
-                      ])),
+                                      child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(16),
+                                          onTap: () {
+                                            query.clear();
+                                            genre = item.$1;
+                                            find(kind: 'Anime');
+                                          },
+                                          child: SizedBox(
+                                              width: 104,
+                                              child: Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Icon(item.$2,
+                                                        color: Theme.of(context)
+                                                            .colorScheme
+                                                            .primary),
+                                                    const SizedBox(height: 4),
+                                                    Text(item.$1)
+                                                  ])))))
+                          ])),
                   space,
                   const Text('More to explore', style: heading),
                 ],
@@ -1215,35 +1217,13 @@ class _TrackerState extends ConsumerState<Tracker> {
   }
 
   Widget library() {
-    final shown = entries
-        .where(
-          (e) =>
-              (group == null || e.details.collections.contains(group)) &&
-              [
-                e.title.name,
-                e.details.platform,
-                ...e.details.collections,
-              ].any((v) => v.toLowerCase().contains(localQuery)) &&
-              (category == 'All formats' || e.title.kind == category) &&
-              (filter == 'All' ||
-                  filter == e.status ||
-                  (filter == 'Watching' && e.status == 'Rewatching') ||
-                  (filter == 'In progress' && e.inProgress) ||
-                  (filter == 'Repeating' && e.status == e.title.repeat) ||
-                  (filter == 'Planned' && e.status == e.title.plan) ||
-                  (filter == 'Favorites' && e.favorite)),
-        )
-        .toList();
-    final groups = entries.expand((e) => e.details.collections).toSet().toList()
-      ..sort();
-    if (sort == 'Progress')
-      shown.sort((a, b) => b.progressFraction.compareTo(a.progressFraction));
-    if (sort == 'Title')
-      shown.sort(
-        (a, b) =>
-            a.title.name.toLowerCase().compareTo(b.title.name.toLowerCase()),
-      );
-    if (sort == 'Score') shown.sort((a, b) => b.score.compareTo(a.score));
+    final shown = libraryIndex.select(
+        query: localQuery,
+        category: category,
+        filter: filter,
+        sort: sort,
+        group: group);
+    final groups = libraryIndex.groups;
     void refresh() =>
         setState(() => localQuery = listQuery.text.toLowerCase().trim());
     return ListView.builder(
@@ -1278,11 +1258,8 @@ class _TrackerState extends ConsumerState<Tracker> {
             Row(children: [
               for (final stat in [
                 ('All', entries.length),
-                ('In progress', entries.where((e) => e.inProgress).length),
-                (
-                  'Completed',
-                  entries.where((e) => e.status == 'Completed').length
-                )
+                ('In progress', libraryIndex.active),
+                ('Completed', libraryIndex.completed)
               ])
                 Expanded(
                     child: Padding(
@@ -1312,13 +1289,18 @@ class _TrackerState extends ConsumerState<Tracker> {
             Row(
               children: [
                 Expanded(
-                  child: field(
-                    listQuery,
-                    'Search my list',
-                    refresh,
-                    live: true,
-                  ),
-                ),
+                    child: ExpandingSearch(
+                        controller: listQuery,
+                        hint: 'Search my list',
+                        onChanged: (_) => listDelay.schedule(refresh),
+                        onClear: () {
+                          listDelay.cancel();
+                          refresh();
+                        },
+                        onSubmit: () {
+                          listDelay.cancel();
+                          refresh();
+                        })),
                 IconButton(
                   tooltip: 'Filters and sorting',
                   onPressed: () => setState(() => showFilters = !showFilters),
@@ -1489,11 +1471,11 @@ class _TrackerState extends ConsumerState<Tracker> {
     final rated = entries.where((e) => e.score > 0);
     final stats = {
       'Titles saved': '${entries.length}',
-      'In progress': '${entries.where((e) => e.inProgress).length}',
+      'In progress': '${libraryIndex.active}',
       'Favorite titles': '${entries.where((e) => e.favorite).length}',
       'Collections':
           '${entries.expand((e) => e.details.collections).toSet().length}',
-      'Completed': '${entries.where((e) => e.status == 'Completed').length}',
+      'Completed': '${libraryIndex.completed}',
       for (final label in [
         'Episodes watched',
         'Chapters read',
@@ -1660,6 +1642,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                 ),
               gap,
               ExpansionTile(
+                key: const PageStorageKey('profile-stats'),
                 title: const Text('Library statistics'),
                 children: [
                   for (final s in stats.entries)
@@ -1703,6 +1686,7 @@ class _TrackerState extends ConsumerState<Tracker> {
                             ? importList
                             : null,
                         writeList: exportLibrary,
+                        removeList: removeList,
                         canExport: () => entries.isNotEmpty),
                   ),
                 ),
@@ -1740,18 +1724,28 @@ class _TabMotionState extends State<_TabMotion>
       vsync: this, duration: const Duration(milliseconds: 310), value: 1)
     ..addStatusListener((status) {
       if (status == AnimationStatus.completed && mounted && previous != null)
-        setState(() => previous = null);
+        setState(() {
+          previous = null;
+          outgoing = null;
+        });
     });
+  // Keep the outgoing tree only for the duration of the transition.
+  Widget? outgoing, active;
+  final storage = PageStorageBucket();
   int? previous;
   @override
   void didUpdateWidget(_TabMotion old) {
     super.didUpdateWidget(old);
+    final oldActive = active;
+    active = null;
     if (widget.index == old.index) return;
     if (MediaQuery.disableAnimationsOf(context)) {
       previous = null;
+      outgoing = null;
       motion.value = 1;
     } else {
       previous = old.index;
+      outgoing = oldActive;
       motion.forward(from: 0);
     }
   }
@@ -1763,44 +1757,45 @@ class _TabMotionState extends State<_TabMotion>
   }
 
   @override
-  Widget build(BuildContext context) => ClipRect(
+  Widget build(BuildContext context) => PageStorage(
+      bucket: storage,
+      child: ClipRect(
           child: Stack(fit: StackFit.expand, children: [
         for (int i = 0; i < widget.children.length; i++) pane(i)
-      ]));
+      ])));
   Widget pane(int i) {
     final selected = i == widget.index;
     final visible = selected || previous == i;
-    return Offstage(
-        offstage: !visible,
-        child: TickerMode(
-            enabled: visible,
-            child: IgnorePointer(
-                ignoring: !selected,
-                child: ExcludeSemantics(
-                    excluding: !selected,
-                    child: AnimatedBuilder(
-                        animation: motion,
-                        child: i == 1 && !visible
-                            ? const SizedBox.shrink()
-                            : widget.children[i](),
-                        builder: (_, child) {
-                          final t = motion.value;
-                          if (!visible || t == 1) return child!;
-                          final fade = selected
-                              ? const Interval(.14, .85, curve: Curves.easeOut)
-                                  .transform(t)
-                              : 1 -
-                                  const Interval(0, .47, curve: Curves.easeIn)
-                                      .transform(t);
-                          final travel = selected
-                              ? 1 - Curves.easeOutCubic.transform(t)
-                              : Curves.easeIn.transform(t);
-                          return Opacity(
-                              opacity: fade,
-                              child: Transform.translate(
-                                  offset:
-                                      Offset(0, (selected ? 20 : -16) * travel),
-                                  child: child));
-                        })))));
+    if (!visible) return const SizedBox.shrink();
+    final content = selected
+        ? (active ??= widget.children[i]())
+        : (outgoing ??= widget.children[i]());
+    return KeyedSubtree(
+        key: PageStorageKey<int>(i),
+        child: IgnorePointer(
+            ignoring: !selected,
+            child: ExcludeSemantics(
+                excluding: !selected,
+                child: AnimatedBuilder(
+                    animation: motion,
+                    child: RepaintBoundary(child: content),
+                    builder: (_, child) {
+                      final t = motion.value;
+                      // Keep the same subtree at rest so search focus and scroll state survive.
+                      final fade = selected
+                          ? const Interval(.14, .85, curve: Curves.easeOut)
+                              .transform(t)
+                          : 1 -
+                              const Interval(0, .47, curve: Curves.easeIn)
+                                  .transform(t);
+                      final travel = selected
+                          ? 1 - Curves.easeOutCubic.transform(t)
+                          : Curves.easeIn.transform(t);
+                      return Opacity(
+                          opacity: fade,
+                          child: Transform.translate(
+                              offset: Offset(0, (selected ? 20 : -16) * travel),
+                              child: child));
+                    }))));
   }
 }

@@ -1,3 +1,5 @@
+import 'package:first_app/services/rail_catalog.dart';
+import 'package:first_app/services/ongoing.dart';
 import 'dart:convert';
 import 'package:first_app/main.dart';
 import 'package:first_app/services/catalog.dart';
@@ -33,8 +35,8 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await t.pumpWidget(ProviderScope(overrides: [
-      catalogProvider
-          .overrideWith((ref, s) async => throw StateError('offline')),
+      liveTitles.overrideWith((_) async => []),
+      exploreFeed.overrideWith((ref, s) async => throw StateError('offline')),
     ], child: const FirstApp()));
     await t.pump(const Duration(seconds: 2));
     await t.pumpAndSettle();
@@ -48,6 +50,7 @@ void main() {
 
     await tap('My List');
     await tap('Local book');
+    await tap('Edit progress');
     await tap('Tracking details');
     for (final pair in {
       'Volume': '2',
@@ -60,6 +63,8 @@ void main() {
       await t.pumpAndSettle();
     }
     await tap('Save changes');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
     await t.tap(find.byTooltip('Add one'));
     await t.pumpAndSettle();
     final entry = (await shelf.read()).single;
@@ -73,7 +78,9 @@ void main() {
     await t.pumpAndSettle();
     await t.drag(find.byType(ListView).last, const Offset(0, -380));
     await t.pumpAndSettle();
+    await tap('Settings');
     await tap('Export library');
+    await tap('JSON');
     expect(exported, isNot(contains(owner)));
     expect(jsonDecode(exported!)['entries'].single['details']['notes'],
         'Keep this private');

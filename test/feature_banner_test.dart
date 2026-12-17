@@ -50,7 +50,11 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Anime library'), findsOneWidget);
       expect(find.text('Continue watching'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      await t.tap(find.byTooltip('Search anime'));
+      await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), 'One-Punch Man');
+      await t.pump(const Duration(milliseconds: 200));
       await t.pumpAndSettle();
       expect(
           find.descendant(
@@ -59,6 +63,8 @@ void main() {
       await t.tap(find.byTooltip('List view'));
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Save for later').first);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Close search'));
       await t.pumpAndSettle();
       await t.tap(find.text('Saved'));
       await t.pumpAndSettle();

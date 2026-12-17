@@ -30,7 +30,7 @@ class SettingsScreen extends StatefulWidget {
   final bool guest;
   final bool Function()? canExport;
   final ({String name, String handle, String? photo}) Function()? identity;
-  final Future<void> Function()? edit, sync, readList, writeList;
+  final Future<void> Function()? edit, sync, readList, writeList, removeList;
   const SettingsScreen(
       {super.key,
       this.guest = false,
@@ -39,6 +39,7 @@ class SettingsScreen extends StatefulWidget {
       this.sync,
       this.readList,
       this.canExport,
+      this.removeList,
       this.writeList});
   @override
   State<SettingsScreen> createState() => _SettingsState();
@@ -129,7 +130,18 @@ class _SettingsState extends State<SettingsScreen> {
                               onTap: widget.canExport?.call() == false
                                   ? null
                                   : widget.writeList,
-                              trailing: arrow)
+                              trailing: arrow),
+                          if (widget.removeList != null)
+                            ListTile(
+                                leading:
+                                    const Icon(Icons.delete_outline_rounded),
+                                title: const Text('Remove from My List'),
+                                subtitle: const Text(
+                                    'Choose formats and review titles'),
+                                onTap: widget.canExport?.call() == false
+                                    ? null
+                                    : () => runAction(widget.removeList!),
+                                trailing: arrow)
                         ]))
                       ],
                       _heading('About Developer'),

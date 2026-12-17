@@ -73,7 +73,7 @@ final liveTitles = FutureProvider<List<TitleInfo>>((ref) async {
   }
   if (mixed.isEmpty) throw StateError('Offline');
   return mixed.values.toList();
-});
+}, retry: (_, __) => null);
 typedef CastMember = ({String name, String image, String role});
 
 class TitleExtras {

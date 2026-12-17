@@ -10,7 +10,9 @@ const camps = [
   'Camp IV',
   'Summit'
 ];
-const milestones = [1, 10, 25, 50, 75, 100];
+// The trail starts at Base Camp. Its badge is earned at level 3.
+const milestones = [3, 10, 25, 50, 75, 100];
+const campXp = [500, 3000, 12000, 32000, 62000, 100000];
 const rewards = [
   'Base Camp',
   'Icefall Explorer',
@@ -21,11 +23,19 @@ const rewards = [
 ];
 
 class Ascent {
-  final int xp, step;
-  const Ascent(this.xp, this.step);
+  final int xp;
+  const Ascent(this.xp);
+
+  // Interpolate cumulative totals to keep every camp exactly on its XP target.
   int threshold(int level) {
-    final n = level - 1;
-    return n * step + 5 * n * (n - 1) ~/ 2;
+    final end = milestones.indexWhere((l) => l >= level);
+    if (end < 0) return campXp.last;
+    final startLevel = end == 0 ? 1 : milestones[end - 1];
+    final startXp = end == 0 ? 0 : campXp[end - 1];
+    return startXp +
+        (level - startLevel) *
+            (campXp[end] - startXp) ~/
+            (milestones[end] - startLevel);
   }
 
   int get level {
@@ -42,14 +52,22 @@ class Ascent {
   }
 
   int get remaining => level == 100 ? 0 : threshold(level + 1) - xp;
-  int get camp => milestones.lastIndexWhere((l) => level >= l);
-  double get fraction =>
-      level == 100 ? 1 : (xp - threshold(level)) / (step + 5 * (level - 1));
-  double get location => camp == 5
-      ? 5
-      : camp +
-          (level + fraction - milestones[camp]) /
-              (milestones[camp + 1] - milestones[camp]);
+  int get camp =>
+      campXp.lastIndexWhere((goal) => xp >= goal).clamp(0, campXp.length - 1);
+  double get fraction {
+    final current = level;
+    if (current == 100) return 1;
+    final start = threshold(current);
+    return (xp - start) / (threshold(current + 1) - start);
+  }
+
+  double get location {
+    final current = camp;
+    if (current == campXp.length - 1) return current.toDouble();
+    final start = campXp[current];
+    if (xp < start) return 0;
+    return current + (xp - start) / (campXp[current + 1] - start);
+  }
 }
 
 // Local projection for immediate feedback. Only the server can unlock rewards.
@@ -75,10 +93,18 @@ class Everest extends ChangeNotifier {
   int get confirmed => data?['xp'] ?? 0;
   int estimate = 0;
   List<({String title, int value})> contributions = [];
-  Ascent get climb => Ascent(confirmed > estimate ? confirmed : estimate,
-      data?['badges'] == null ? 150 : data!['step'] as int);
-  Set<int> get badges =>
-      (data?['badges'] as List?)?.whereType<int>().toSet() ?? <int>{};
+  Ascent get climb => Ascent(confirmed > estimate ? confirmed : estimate);
+  Set<int> get badges {
+    final ids = (data?['badges'] as List?)?.whereType<int>() ?? const <int>[];
+    // Older servers awarded badges sooner. Until upgraded, check confirmed XP.
+    return ids
+        .where((i) =>
+            i >= 0 &&
+            i < campXp.length &&
+            (data?['curve_version'] == 2 || confirmed >= campXp[i]))
+        .toSet();
+  }
+
   bool get projected => data == null || estimate > confirmed;
   void track(List<Entry> entries) {
     if (closed) return;

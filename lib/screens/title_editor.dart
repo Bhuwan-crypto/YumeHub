@@ -27,6 +27,7 @@ class Poster extends StatelessWidget {
           ? fallback
           : Image.network(
               title.cover,
+              cacheWidth: 420,
               fit: title.game ? BoxFit.contain : BoxFit.cover,
               errorBuilder: (_, error, stack) => fallback,
             ),

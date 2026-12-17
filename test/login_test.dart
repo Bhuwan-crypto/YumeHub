@@ -1,3 +1,6 @@
+import 'package:first_app/screens/title_editor.dart';
+import 'package:first_app/services/rail_catalog.dart';
+import 'package:first_app/services/ongoing.dart';
 import 'package:first_app/main.dart';
 import 'package:first_app/services/catalog.dart';
 import 'package:first_app/services/auth.dart';
@@ -65,7 +68,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            catalogProvider.overrideWith(
+            liveTitles.overrideWith((_) async => []),
+            exploreFeed.overrideWith(
               (ref, s) async => [const TitleInfo("1", "Sky", "Anime", 2)],
             ),
           ],
@@ -108,23 +112,26 @@ void main() {
       await tap('Sign out');
       expect(await AuthStore().start(), isNull);
       await tap('Explore demo account');
-      if (find.text('Sky').evaluate().isEmpty) {
-        await tester.drag(
-          find.byType(CustomScrollView).first,
-          const Offset(0, -320),
-        );
-        await tester.pumpAndSettle();
-      }
+      await tap('Explore');
       await tap('Sky');
       await tap('Add to My List');
+      final add = find.descendant(
+          of: find.byType(TitleEditor), matching: find.text('Add to My List'));
+      await tester.ensureVisible(add);
+      await tester.pumpAndSettle();
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tap('My List');
       await tester.tap(find.byTooltip('Add one'));
       await tester.pumpAndSettle();
-      expect(find.text('Ep 1 / 2'), findsOneWidget);
+      expect(find.text('Anime · 1 / 2 episodes'), findsOneWidget);
       await tester.tap(find.byTooltip('Add one'));
       await tester.pumpAndSettle();
-      expect(find.text('Ep 2 / 2'), findsOneWidget);
+      expect(find.text('Anime · Completed'), findsOneWidget);
       expect(find.byTooltip('Add one'), findsNothing);
+      expect((await Shelf('demo.hello@example.com').read()).single.progress, 2);
       expect(
         (await Shelf('demo.hello@example.com').read()).single.status,
         'Completed',
@@ -135,25 +142,47 @@ void main() {
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView).last, const Offset(0, -400));
       await tester.pumpAndSettle();
-      for (final fromSettings in [false, true]) {
-        if (fromSettings) await tap('Settings');
-        await tap('About Developer');
-        expect(find.text('Version 1.0.0 (1)'), findsOneWidget);
-        expect(find.text('Watch. Read. Track.'), findsOneWidget);
-        expect(find.text('Bhuwan Bhatt'), findsOneWidget);
-        expect(find.text('Not configured'), findsNothing);
-        await tap('Privacy policy');
-        await tester.ensureVisible(find.text('All tracking in one place'));
-        await tester.pumpAndSettle();
-        expect(tester.getTopLeft(find.text('All tracking in one place')).dy,
-            greaterThan(tester.getTopLeft(find.text('© 2026 YumeHub')).dy));
-        await tester.pageBack();
-        await tester.pumpAndSettle();
-        if (fromSettings) {
-          await tester.pageBack();
-          await tester.pumpAndSettle();
-        }
-      }
+      final stats = find.text('Library statistics');
+      await tester.ensureVisible(stats);
+      await tester.pumpAndSettle();
+      await tap('Library statistics');
+      await tap('My List');
+      await tap('Profile');
+      final statsTile =
+          find.widgetWithText(ExpansionTile, 'Library statistics');
+      expect(statsTile, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tap('Settings');
+      final about = find.widgetWithText(ListTile, 'About Developer');
+      await tester.scrollUntilVisible(about, 160,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ListView).first,
+                  matching: find.byType(Scrollable))
+              .first);
+      await tester.pumpAndSettle();
+      await tester.tap(about);
+      await tester.pumpAndSettle();
+      expect(find.text('Creator of YumeHub'), findsOneWidget);
+      expect(find.text('Bhuwan'), findsOneWidget);
+      expect(find.text('Not configured'), findsNothing);
+      await tap('Privacy policy');
+      final author = find.text('Bhuwan Bhatt · Founder & Developer · v1.0.0');
+      final tagline = find.text('All tracking in one place');
+      await tester.scrollUntilVisible(tagline, 160,
+          scrollable: find
+              .descendant(
+                  of: find.byType(ListView).first,
+                  matching: find.byType(Scrollable))
+              .first);
+      await tester.pumpAndSettle();
+      expect(author, findsOneWidget);
+      expect(tester.getTopLeft(tagline).dy,
+          greaterThan(tester.getTopLeft(author).dy));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       await tap('Sign out');
       expect(find.text('Welcome back'), findsOneWidget);
       expect(tester.takeException(), isNull);

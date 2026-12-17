@@ -125,7 +125,6 @@ class ThemeChooser extends StatefulWidget {
 
 class _ThemeChooserState extends State<ThemeChooser> {
   StationTheme selected = themeChoice.value;
-  double preview = .4;
   @override
   Widget build(BuildContext context) => AnimatedTheme(
       duration: const Duration(milliseconds: 220),
@@ -154,38 +153,6 @@ class _ThemeChooserState extends State<ThemeChooser> {
                                     Expanded(
                                         child: tile(StationTheme.values[i + 1]))
                                   ])),
-                            Container(
-                                padding:
-                                    const EdgeInsets.fromLTRB(14, 14, 14, 6),
-                                decoration: BoxDecoration(
-                                    color: selected.surface,
-                                    borderRadius: BorderRadius.circular(16)),
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Text('Theme preview',
-                                          style: TextStyle(
-                                              fontSize: 17,
-                                              fontWeight: FontWeight.bold)),
-                                      Row(children: [
-                                        Icon(Icons.play_circle_fill,
-                                            size: 32, color: selected.accent),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                            '${(preview * 204) ~/ 60}:${((preview * 204).floor() % 60).toString().padLeft(2, "0")}'),
-                                        Expanded(
-                                            child: Slider(
-                                                activeColor: selected.accent,
-                                                inactiveColor:
-                                                    selected.background,
-                                                value: preview,
-                                                onChanged: (v) => setState(
-                                                    () => preview = v))),
-                                        const Text('3:24')
-                                      ])
-                                    ])),
-                            const SizedBox(height: 14),
                             FilledButton(
                                 style: FilledButton.styleFrom(
                                     backgroundColor: selected.accent,

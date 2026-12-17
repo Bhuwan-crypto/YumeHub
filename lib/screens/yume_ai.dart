@@ -163,6 +163,7 @@ class _AIState extends State<YumeAI> {
       'titles': []
     };
     messages.last['cloud'] = true;
+    liveReply.value = "";
     messages.add(reply);
     try {
       final body = chatBody(question, messages.sublist(0, messages.length - 2),
@@ -170,12 +171,28 @@ class _AIState extends State<YumeAI> {
       final target = endpoint;
       if (target == null)
         throw const ChatFailure('Sign in again to use online chat.');
-      await for (final chunk in geminiChat(connection, target, body)) {
+      final buffer = StringBuffer();
+      bool scheduled = false;
+      void flush() {
+        scheduled = false;
         if (!mounted || serial != ticket || streamClient != connection) return;
         final follow = !scroll.hasClients || scroll.position.extentAfter < 90;
-        setState(() => reply['a'] += chunk);
+        reply['a'] = buffer.toString();
+        liveReply.value = reply['a'];
         if (follow) bottom();
       }
+
+      await for (final chunk in geminiChat(connection, target, body)) {
+        if (!mounted || serial != ticket || streamClient != connection) return;
+        buffer.write(chunk);
+        if (!scheduled) {
+          scheduled = true;
+          WidgetsBinding.instance.scheduleFrameCallback((_) {
+            if (scheduled) flush();
+          });
+        }
+      }
+      if (scheduled) flush();
     } catch (e) {
       if (!mounted || serial != ticket) return;
       reply['cloud'] = false;
@@ -198,6 +215,7 @@ class _AIState extends State<YumeAI> {
     }
   }
 
+  final liveReply = ValueNotifier<String>('');
   final scroll = ScrollController();
   final client = http.Client();
   final messages = <Map>[];
@@ -224,10 +242,17 @@ class _AIState extends State<YumeAI> {
     }
   }
 
-  void bottom() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && scroll.hasClients)
-          scroll.jumpTo(scroll.position.maxScrollExtent);
-      });
+  bool bottomPending = false;
+  void bottom() {
+    if (bottomPending) return;
+    bottomPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      bottomPending = false;
+      if (mounted && scroll.hasClients)
+        scroll.jumpTo(scroll.position.maxScrollExtent);
+    });
+  }
+
   Future<void> save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString(key, jsonEncode(messages));
@@ -238,6 +263,7 @@ class _AIState extends State<YumeAI> {
     streamClient?.close();
     client.close();
     input.dispose();
+    liveReply.dispose();
     scroll.dispose();
     super.dispose();
   }
@@ -354,8 +380,7 @@ class _AIState extends State<YumeAI> {
         }
       } else if (RegExp(r'^(hi|hey|hello|help|namaste|what can you do)\b')
           .hasMatch(prompt)) {
-        reply =
-            'Try one of these\n\n'
+        reply = 'Try one of these\n\n'
             '- Tell me about Naruto\n'
             '- Rank my favorites\n'
             '- Suggest a K-pop playlist';
@@ -572,7 +597,7 @@ class _AIState extends State<YumeAI> {
         appBar: AppBar(
             title: Row(children: [
               Image.asset('assets/images/sleeping_fox.png',
-                  width: 40, height: 34),
+                  cacheWidth: 160, width: 40, height: 34),
               const SizedBox(width: 8),
               const Flexible(child: Text('YumeAI'))
             ]),
@@ -652,6 +677,7 @@ class _AIState extends State<YumeAI> {
                               Center(
                                   child: Image.asset(
                                       'assets/images/sleeping_fox.png',
+                                      cacheWidth: 360,
                                       height: 78)),
                               const SizedBox(height: 16),
                               Text(
@@ -734,11 +760,24 @@ class _AIState extends State<YumeAI> {
                                                           fontWeight:
                                                               FontWeight.w700,
                                                           color: c.primary))),
-                                            SelectableText(msg['q'] ?? msg['a'],
-                                                style: TextStyle(
-                                                    color: msg['q'] != null
-                                                        ? c.onPrimaryContainer
-                                                        : c.onSurface)),
+                                            if (busy &&
+                                                cloud &&
+                                                identical(msg, last) &&
+                                                msg['a'] != null)
+                                              ValueListenableBuilder<String>(
+                                                  valueListenable: liveReply,
+                                                  builder: (_, text, __) =>
+                                                      Text(text,
+                                                          style: TextStyle(
+                                                              color:
+                                                                  c.onSurface)))
+                                            else
+                                              SelectableText(
+                                                  msg['q'] ?? msg['a'],
+                                                  style: TextStyle(
+                                                      color: msg['q'] != null
+                                                          ? c.onPrimaryContainer
+                                                          : c.onSurface)),
                                             for (final row
                                                 in msg['titles'] ?? [])
                                               suggest(TitleInfo.fromMap(row),

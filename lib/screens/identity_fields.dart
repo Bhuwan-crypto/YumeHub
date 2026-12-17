@@ -5,21 +5,55 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:material_ui/material_ui.dart';
 import '../services/profile.dart';
 
-class ProfileAvatar extends StatelessWidget {
+class ProfileAvatar extends StatefulWidget {
   final String? photo;
   final double radius;
   const ProfileAvatar(this.photo, {super.key, this.radius = 25});
   @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> {
+  // Reuse the same MemoryImage key across keyboard and theme rebuilds.
+  MemoryImage? image;
+  void decode() {
+    final photo = widget.photo;
+    try {
+      image = photo == null ? null : MemoryImage(base64Decode(photo));
+    } on FormatException {
+      image = null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    decode();
+  }
+
+  @override
+  void didUpdateWidget(ProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photo != widget.photo) decode();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final radius = widget.radius;
     final fallback = Icon(Icons.person_outline_rounded,
         size: radius * 1.25, color: const Color(0xffe0caff));
     return CircleAvatar(
         radius: radius,
         backgroundColor: const Color(0xff382858),
-        child: photo == null
+        child: image == null
             ? fallback
             : ClipOval(
-                child: Image.memory(base64Decode(photo!),
+                child: Image(
+                    image: ResizeImage.resizeIfNeeded(
+                        (radius * 2 * MediaQuery.devicePixelRatioOf(context))
+                            .ceil(),
+                        null,
+                        image!),
                     width: radius * 2,
                     height: radius * 2,
                     fit: BoxFit.cover,

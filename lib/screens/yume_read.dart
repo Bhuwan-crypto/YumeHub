@@ -1,3 +1,5 @@
+import 'expanding_search.dart';
+import 'search_delay.dart';
 import 'reader_zoom.dart';
 import '../services/catalog.dart' show Entry;
 import 'dart:convert';
@@ -65,11 +67,14 @@ class _YumeReadState extends State<YumeRead> {
   @override
   void dispose() {
     api.close();
+    delay.cancel();
     search.dispose();
     super.dispose();
   }
 
+  final delay = SearchDelay();
   void refresh([int n = 0]) {
+    delay.cancel();
     FocusScope.of(context).unfocus();
     setState(() {
       page = n;
@@ -459,88 +464,70 @@ class _YumeReadState extends State<YumeRead> {
         sliver: SliverToBoxAdapter(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                  color: c.surfaceContainerHighest.withAlpha(165),
-                  borderRadius: BorderRadius.circular(16)),
-              child: Row(children: [
-                for (final (i, label)
-                    in ['Discover', 'Tracking', 'Library'].indexed)
-                  Expanded(
-                      child: Semantics(
-                          selected: i == tab,
-                          button: true,
-                          child: InkWell(
-                              borderRadius: BorderRadius.circular(13),
-                              onTap: () => setState(() {
-                                    tab = i;
-                                    local = i != 0;
-                                    shelfFilter =
-                                        i == 1 ? 'Tracking' : 'All saved';
-                                    search.clear();
-                                    query = '';
-                                    page = 0;
-                                    if (!local) results = load();
-                                    FocusScope.of(context).unfocus();
-                                  }),
-                              child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 200),
-                                  padding: const EdgeInsets.symmetric(
-                                      vertical: 11, horizontal: 3),
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                      color: tab == i
-                                          ? c.surface
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(13),
-                                      boxShadow: tab == i
-                                          ? const [
-                                              BoxShadow(
-                                                  color: Color(0x11000000),
-                                                  blurRadius: 6,
-                                                  offset: Offset(0, 2))
-                                            ]
-                                          : null),
-                                  child: FittedBox(
-                                      child: Text(label,
-                                          style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w700,
-                                              color: tab == i
-                                                  ? c.primary
-                                                  : c.onSurfaceVariant)))))))
-              ])),
-          const SizedBox(height: 14),
-          TextField(
-              controller: search,
-              onChanged: (v) => setState(() {
-                    if (local) query = v.trim();
-                  }),
-              textInputAction: TextInputAction.search,
-              onSubmitted: (_) => refresh(),
-              decoration: InputDecoration(
-                  isDense: true,
-                  fillColor: c.surfaceContainer,
-                  filled: true,
-                  hintText: local ? 'Search saved series' : 'Search $kind',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: search.text.isEmpty
-                      ? null
-                      : Row(mainAxisSize: MainAxisSize.min, children: [
-                          IconButton(
-                              tooltip: 'Clear search',
-                              onPressed: () {
-                                search.clear();
-                                refresh();
-                              },
-                              icon: const Icon(Icons.close_rounded)),
-                          if (!local)
-                            IconButton(
-                                tooltip: 'Search',
-                                onPressed: () => refresh(),
-                                icon: const Icon(Icons.arrow_forward))
-                        ]))),
+          ExpandingSearch(
+            controller: search,
+            hint: local ? 'Search saved series' : 'Search $kind',
+            onChanged: local
+                ? (v) => delay.schedule(() {
+                      if (local && search.text == v)
+                        setState(() => query = v.trim());
+                    })
+                : null,
+            onClear: () => refresh(),
+            onSubmit: () => refresh(),
+            leading: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                    color: c.surfaceContainerHighest.withAlpha(165),
+                    borderRadius: BorderRadius.circular(16)),
+                child: Row(children: [
+                  for (final (i, label)
+                      in ['Discover', 'Tracking', 'Library'].indexed)
+                    Expanded(
+                        child: Semantics(
+                            selected: i == tab,
+                            button: true,
+                            child: InkWell(
+                                borderRadius: BorderRadius.circular(13),
+                                onTap: () => setState(() {
+                                      tab = i;
+                                      local = i != 0;
+                                      shelfFilter =
+                                          i == 1 ? 'Tracking' : 'All saved';
+                                      search.clear();
+                                      query = '';
+                                      page = 0;
+                                      if (!local) results = load();
+                                      FocusScope.of(context).unfocus();
+                                    }),
+                                child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 200),
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 11, horizontal: 3),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                        color: tab == i
+                                            ? c.surface
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(13),
+                                        boxShadow: tab == i
+                                            ? const [
+                                                BoxShadow(
+                                                    color: Color(0x11000000),
+                                                    blurRadius: 6,
+                                                    offset: Offset(0, 2))
+                                              ]
+                                            : null),
+                                    child: FittedBox(
+                                        child: Text(label,
+                                            style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                color: tab == i
+                                                    ? c.primary
+                                                    : c.onSurfaceVariant)))))))
+                ])),
+          ),
           if (opening) const LinearProgressIndicator(),
           if (!local && resume.isNotEmpty && query.isEmpty) ...[
             const Padding(
@@ -681,6 +668,7 @@ class _YumeReadState extends State<YumeRead> {
 Widget _cover(Book b) {
   const missing = Center(child: Icon(Icons.menu_book_outlined));
   Widget artwork(String url) => Image.network(url,
+      cacheWidth: 420,
       fit: BoxFit.cover,
       headers: readerHeaders,
       frameBuilder: (context, child, frame, sync) =>
@@ -719,7 +707,15 @@ class _BookState extends State<_BookPage> {
   late List? mark = widget.mark;
   late Future<List<Chapter>> chapters = widget.api.chapters(widget.b);
   bool reverse = false;
+  final chapterSearch = TextEditingController();
+  @override
+  void dispose() {
+    chapterSearch.dispose();
+    super.dispose();
+  }
+
   Future<void> findChapter(List<Chapter> list) async {
+    chapterSearch.clear();
     String term = '';
     final chosen = await showModalBottomSheet<int>(
         context: context,
@@ -742,13 +738,15 @@ class _BookState extends State<_BookPage> {
                       child: SizedBox(
                           height: MediaQuery.sizeOf(ctx).height * .55,
                           child: Column(children: [
-                            TextField(
-                                autofocus: true,
-                                decoration: const InputDecoration(
-                                    hintText: 'Chapter number or name',
-                                    prefixIcon: Icon(Icons.search)),
-                                onChanged: (v) => update(
-                                    () => term = v.toLowerCase().trim())),
+                            ExpandingSearch(
+                                controller: chapterSearch,
+                                hint: 'Chapter number or name',
+                                openOnArrival: true,
+                                leading: const Text('Chapters'),
+                                onClear: () => update(() => term = ''),
+                                onChanged: (v) =>
+                                    update(() => term = v.toLowerCase().trim()),
+                                onSubmit: () => FocusScope.of(ctx).unfocus()),
                             if (results.isEmpty)
                               const Text('No matching chapters.'),
                             Expanded(

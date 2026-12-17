@@ -22,10 +22,13 @@ const sky = 'assets/images/sky.jpg';
 
 // Riverpod keeps one authentication service alive across screen changes.
 final authProvider = Provider((ref) => AuthStore());
+const _launchDuration = Duration(milliseconds: 1000);
 final startupProvider = FutureProvider((ref) async {
   final results = await Future.wait([
     ref.watch(authProvider).start(),
-    Future<String?>.delayed(const Duration(milliseconds: 1120), () => null),
+    if (!WidgetsBinding
+        .instance.platformDispatcher.accessibilityFeatures.disableAnimations)
+      Future<String?>.delayed(_launchDuration, () => null),
   ]);
   return results.first;
 });
@@ -168,7 +171,7 @@ class _LaunchSurface extends StatelessWidget {
               tween: Tween(begin: 0.0, end: 1.0),
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
-                  : const Duration(milliseconds: 1000),
+                  : _launchDuration,
               builder: (_, v, child) => Brand(progress: v),
             ),
           ),

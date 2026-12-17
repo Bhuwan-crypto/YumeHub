@@ -1,3 +1,5 @@
+import 'expanding_search.dart';
+import 'search_delay.dart';
 import 'dart:async';
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:typed_data' show BytesBuilder;
@@ -531,11 +533,13 @@ class _ChooseTitle extends StatefulWidget {
 class _ChooseTitleState extends State<_ChooseTitle> {
   final client = http.Client();
   late String name = widget.title.name;
+  late final series = TextEditingController(text: name);
   late Future<List<TitleInfo>> results = find();
   Future<List<TitleInfo>> find() =>
       lookup((kind: widget.title.kind, query: name, page: 0), client);
   @override
   void dispose() {
+    series.dispose();
     client.close();
     super.dispose();
   }
@@ -554,16 +558,24 @@ class _ChooseTitleState extends State<_ChooseTitle> {
         child: FractionallySizedBox(
             heightFactor: .85,
             child: ListView(padding: const EdgeInsets.all(18), children: [
-              _title('Add to My List'),
-              TextFormField(
-                  initialValue: name,
-                  decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search), hintText: 'Series name'),
-                  onChanged: (v) => setState(() {
-                        name = v.trim();
-                      }),
-                  onFieldSubmitted: (_) => setState(() {
+              ExpandingSearch(
+                  controller: series,
+                  hint: 'Series name',
+                  restoreQuery: false,
+                  onClose: () {
+                    series.text = widget.title.name;
+                    setState(() {
+                      name = series.text;
+                      results = find();
+                    });
+                  },
+                  leading: _title('Add to My List'),
+                  onChanged: (v) => setState(() => name = v.trim()),
+                  onSubmit: () => setState(() {
                         results = find();
+                      }),
+                  onClear: () => setState(() {
+                        name = '';
                       })),
               _small,
               for (final e
@@ -666,6 +678,7 @@ class _StationMediaState extends State<StationMedia> {
       : _Library(widget.owner, false, widget.tracking);
   late final ready = db.ready;
   int mood = 2, tab = 0, shown = 24;
+  final watchDelay = SearchDelay();
   final watchSearch = TextEditingController();
   final songSearch = TextEditingController();
   Future<void> spotifySearch(String text) async {
@@ -690,6 +703,7 @@ class _StationMediaState extends State<StationMedia> {
   @override
   void dispose() {
     songSearch.dispose();
+    watchDelay.cancel();
     watchSearch.dispose();
     if (!music) {
       db.dispose();
@@ -840,75 +854,68 @@ class _StationMediaState extends State<StationMedia> {
     }
 
     return [
-      Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-              color: c.surfaceContainerHighest.withAlpha(165),
-              borderRadius: BorderRadius.circular(16)),
-          child: Row(children: [
-            for (final (i, label) in ['Discover', 'Tracking', 'Saved'].indexed)
-              Expanded(
-                  child: Semantics(
-                      selected: i == tab,
-                      button: true,
-                      child: InkWell(
-                          borderRadius: BorderRadius.circular(13),
-                          onTap: () => setState(() {
-                                tab = i;
-                                watchSearch.clear();
-                                lengthFilter = 0;
-                                reset();
-                                FocusScope.of(context).unfocus();
-                              }),
-                          child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: const EdgeInsets.symmetric(
-                                  vertical: 11, horizontal: 3),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                  color:
-                                      tab == i ? c.surface : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(13),
-                                  boxShadow: tab == i
-                                      ? const [
-                                          BoxShadow(
-                                              color: Color(0x11000000),
-                                              blurRadius: 6,
-                                              offset: Offset(0, 2))
-                                        ]
-                                      : null),
-                              child: FittedBox(
-                                  child: Text(label,
-                                      style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w700,
-                                          color: tab == i
-                                              ? c.primary
-                                              : c.onSurfaceVariant)))))))
-          ])),
-      const SizedBox(height: 14),
-      TextField(
-          controller: watchSearch,
-          onChanged: (_) => setState(reset),
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: c.surfaceContainer,
-              hintText: 'Search anime',
-              prefixIcon: const Icon(Icons.search_rounded),
-              suffixIcon: query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Clear search',
-                      onPressed: () => setState(() {
-                            watchSearch.clear();
-                            reset();
-                          }),
-                      icon: const Icon(Icons.close_rounded)),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none))),
+      ExpandingSearch(
+        controller: watchSearch,
+        hint: 'Search anime',
+        onChanged: (_) => watchDelay.schedule(() => setState(reset)),
+        onClear: () {
+          watchDelay.cancel();
+          setState(reset);
+        },
+        onSubmit: () {
+          watchDelay.cancel();
+          setState(reset);
+        },
+        leading: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+                color: c.surfaceContainerHighest.withAlpha(165),
+                borderRadius: BorderRadius.circular(16)),
+            child: Row(children: [
+              for (final (i, label)
+                  in ['Discover', 'Tracking', 'Saved'].indexed)
+                Expanded(
+                    child: Semantics(
+                        selected: i == tab,
+                        button: true,
+                        child: InkWell(
+                            borderRadius: BorderRadius.circular(13),
+                            onTap: () => setState(() {
+                                  tab = i;
+                                  watchDelay.cancel();
+                                  watchSearch.clear();
+                                  lengthFilter = 0;
+                                  reset();
+                                  FocusScope.of(context).unfocus();
+                                }),
+                            child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                padding: const EdgeInsets.symmetric(
+                                    vertical: 11, horizontal: 3),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                    color: tab == i
+                                        ? c.surface
+                                        : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(13),
+                                    boxShadow: tab == i
+                                        ? const [
+                                            BoxShadow(
+                                                color: Color(0x11000000),
+                                                blurRadius: 6,
+                                                offset: Offset(0, 2))
+                                          ]
+                                        : null),
+                                child: FittedBox(
+                                    child: Text(label,
+                                        style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                            color: tab == i
+                                                ? c.primary
+                                                : c.onSurfaceVariant)))))))
+            ])),
+      ),
       if (tab == 0 && resume.isNotEmpty && query.isEmpty) ...[
         _title('Continue watching'),
         SizedBox(
@@ -1034,6 +1041,7 @@ class _StationMediaState extends State<StationMedia> {
                   textAlign: TextAlign.center),
               TextButton(
                   onPressed: () => setState(() {
+                        watchDelay.cancel();
                         watchSearch.clear();
                         lengthFilter = 0;
                         tab = 0;
@@ -1207,24 +1215,13 @@ class _StationMediaState extends State<StationMedia> {
     if (db.spotify)
       return [
         player,
-        TextField(
+        ExpandingSearch(
             controller: songSearch,
+            hint: 'Search on Spotify',
             maxLength: 160,
-            textInputAction: TextInputAction.search,
-            onSubmitted: spotifySearch,
-            decoration: InputDecoration(
-                counterText: '',
-                hintText: 'Search on Spotify',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(
-                    tooltip: 'Open Spotify search',
-                    icon: const Icon(Icons.north_east),
-                    onPressed: () => spotifySearch(songSearch.text)),
-                filled: true,
-                fillColor: c.surfaceContainerHigh,
-                border: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    borderRadius: BorderRadius.circular(18)))),
+            leading: _title('Spotify'),
+            onSubmit: () => spotifySearch(songSearch.text),
+            onClear: () {}),
         const SizedBox(height: 14),
         Material(
             clipBehavior: Clip.antiAlias,
@@ -1601,6 +1598,15 @@ class _Search extends StatefulWidget {
 }
 
 class _SearchState extends State<_Search> {
+  final input = TextEditingController();
+  final delay = SearchDelay();
+  @override
+  void dispose() {
+    input.dispose();
+    delay.cancel();
+    super.dispose();
+  }
+
   String query = '';
   bool busy = false;
   _Library get db => widget.db;
@@ -1657,17 +1663,27 @@ class _SearchState extends State<_Search> {
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(
-          title: TextField(
-              autofocus: widget.genre == null,
-              onChanged: (v) => setState(() => query = v.trim()),
-              onSubmitted: (_) => lookup(),
-              decoration: InputDecoration(
-                  hintText: widget.genre != null
-                      ? 'Search ${widget.genre}'
-                      : db.music
-                          ? 'Search or paste YouTube link'
-                          : 'Search anime',
-                  border: InputBorder.none))),
+          title: ExpandingSearch(
+              controller: input,
+              openOnArrival: widget.genre == null,
+              leading: Text(widget.genre ?? (db.music ? 'Music' : 'Anime'),
+                  overflow: TextOverflow.ellipsis),
+              hint: widget.genre != null
+                  ? 'Search ${widget.genre}'
+                  : db.music
+                      ? 'Search or paste YouTube link'
+                      : 'Search anime',
+              onChanged: (v) =>
+                  delay.schedule(() => setState(() => query = v.trim())),
+              onClear: () {
+                delay.cancel();
+                setState(() => query = '');
+              },
+              onSubmit: () {
+                delay.cancel();
+                setState(() => query = input.text.trim());
+                lookup();
+              })),
       body: AnimatedBuilder(
           animation: db,
           builder: (_, __) {

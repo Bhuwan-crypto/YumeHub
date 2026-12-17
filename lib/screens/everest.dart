@@ -218,7 +218,7 @@ class _EverestPageState extends State<EverestPage> {
                                                                                 shape: BoxShape.circle,
                                                                                 color: i == chosen
                                                                                     ? _gold
-                                                                                    : i <= a.camp
+                                                                                    : a.xp >= campXp[i]
                                                                                         ? scheme.primary
                                                                                         : scheme.surface,
                                                                                 border: Border.all(color: scheme.onSurface, width: 2),
@@ -317,7 +317,7 @@ class _EverestPageState extends State<EverestPage> {
                                 _details(
                                     'How to climb', Icons.terrain_outlined, [
                                   Text(
-                                      'Update My List to climb. Each level costs 5 XP more than the last. Repeats count once.',
+                                      'Update My List to climb. Earn the Base Camp badge at 500 XP and reach the summit at 100,000 XP. Repeats count once.',
                                       style: TextStyle(
                                           color: scheme.onSurfaceVariant)),
                                   _gap,
@@ -431,7 +431,7 @@ class _Achievements extends StatelessWidget {
     final a = model.climb;
     final badges = model.badges;
     final count = List.generate(6, (i) => i)
-        .where((i) => badges.contains(i) || a.camp >= i)
+        .where((i) => badges.contains(i) || a.xp >= campXp[i])
         .length;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -456,14 +456,14 @@ class _Achievements extends StatelessWidget {
 
   Widget tile(BuildContext context, int i, Ascent a, bool confirmed) {
     final scheme = Theme.of(context).colorScheme;
-    final goal = a.threshold(milestones[i]);
+    final goal = campXp[i];
     final reached = confirmed || a.xp >= goal;
     final color = reached ? _rewardInk(scheme) : scheme.onSurfaceVariant;
     final state = confirmed
         ? 'Unlocked'
         : reached
             ? 'Local'
-            : 'Lv. ${milestones[i]}';
+            : '${campXp[i]} XP';
     Widget medal(double size) => _Medal(i, size, reached);
     return Material(
         color: reached
@@ -498,7 +498,7 @@ class _Achievements extends StatelessWidget {
 
   Future<void> inspect(BuildContext context, int i) async {
     final scheme = Theme.of(context).colorScheme;
-    final a = model.climb, goal = a.threshold(milestones[i]);
+    final a = model.climb, goal = campXp[i];
     final confirmed = model.badges.contains(i),
         reached = confirmed || a.xp >= goal;
     final color = reached ? _rewardInk(scheme) : scheme.primary;

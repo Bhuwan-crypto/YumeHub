@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 final musicDeck = MusicDeck();
 
-class MusicDeck extends ChangeNotifier {
+class MusicDeck extends ChangeNotifier with WidgetsBindingObserver {
   static const _channel = MethodChannel('yumehub/deck');
   final tracks = <String>[];
   int index = -1, token = 0, position = 0, duration = 0;
@@ -13,7 +13,34 @@ class MusicDeck extends ChangeNotifier {
   bool get active => index >= 0;
   String get title => active ? tracks[index] : '';
   String get artist => 'On this device';
+  // Suspend only UI polling. Native playback and track completion continue.
+  bool foreground = true;
+  void _monitor() {
+    timer?.cancel();
+    if (foreground && active && !error) {
+      timer = Timer.periodic(const Duration(milliseconds: 450), (_) => poll());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    foreground = state == AppLifecycleState.resumed;
+    _monitor();
+    if (foreground && active && !error) unawaited(poll());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
   MusicDeck() {
+    WidgetsBinding.instance.addObserver(this);
+    foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _channel.setMethodCallHandler((call) async {
       if (!active || call.arguments != token) return;
       if (call.method == 'done') await skip(1);
@@ -55,7 +82,7 @@ class MusicDeck extends ChangeNotifier {
     try {
       await _channel.invokeMethod('load', {'token': generation, 'index': i});
       if (token != generation) return;
-      timer = Timer.periodic(const Duration(milliseconds: 450), (_) => poll());
+      _monitor();
       await poll();
     } catch (_) {
       if (generation == token) fail();
